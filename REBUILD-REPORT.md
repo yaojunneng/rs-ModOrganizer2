@@ -79,7 +79,7 @@
 - 未构建的插件：`basic_games`、各 `installer_*`、`preview_*`、`diagnose_basic`、`check_fnis`、`tool_*` 等（当前实例启动/刷新不需要；若要用 V3 的 RootBuilder/mo2_mcp 等 Python 插件，`plugin_python` 已构建到位）。
 - 未改 V3 / V4 原实例（只读 junction 指向 V3；勿在 V3 正在运行时覆盖其文件）。V3 实例（`E:\Maiden Journey V3`）只在启动切模式对比时用到只读 mods 数据，未写入。
 - 构建脚本与中间物全在 `E:\Modding\projects\mo2-rust-rebuild\`（`override.ini`、`dep_build.ps1`、`run_mo2_test.ps1`、`run_idle_refresh.ps1`、`idle_ab.ps1`、`final_*.log`、`trace_*.txt`、`dump_*.txt` 等，可复用/可回查）。
-- 本轮验证过的源码改动已从构建副本同步到 `mo2-mod\src\*`（`git status` 显示 9 个修改文件，尚未提交 commit）。
+- 源码改动均已提交：`mo2-mod` 见 `d5b88e2` / `6c419dc`（tag `rust-backend-v1`）；`rust-mo2` 见 `5c21cf1` / `77a5ef7`；workspace 文档/脚本仓库已提交。
 - 重新构建命令：
   - MO2：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\Modding\projects\mo2-rust-rebuild\dep_build.ps1 -Dep modorganizer`
   - Rust：`cargo build --manifest-path "C:\Users\yaojunneng\Desktop\RUST MO2\rust-mo2\Cargo.toml" --release`，再把 `rust-mo2\target\release\mo2core.dll` 复制到 `install\bin\mo2core.dll`
