@@ -290,3 +290,11 @@
 - 实测：`MainWindow setup` 460–487ms（此前 469–550）；`measure_startup.ps1` 四轮 `titleAt` **0.89–1.01s**（前一轮 0.99–1.06s）。refreshProfiles 阶段受 Rust 16 线程刷新争用有 20–110ms 波动。
 - zip 重打（04:30:07，142.1 MB）：全新解压两轮 `titleAt` 2.52s（首次冷启动）/ **0.82s**，`error_lines=0`。
 - 提交：mo2-mod `96eff08`；workspace 报告同步。
+
+### 阶段 6 更新 7：ModInfoRegular 构造连接改 PMF（2026-12-27 凌晨）
+
+- `ModInfo::updateFromDisc()` 的 `create`（91–94ms）把 778 个 mod 依次 `new ModInfoRegular`；每个 mod 做 5 次字符串式 `connect(SIGNAL(...), SLOT(...))`（运行期解析签名字符串，合计约 3900 次）。
+- 改动（mo2-mod `c9f7789`，`modinforegular.cpp`）：改为编译期 pointer-to-member 连接（`&MOBase::IModRepositoryBridge::descriptionAvailable → &ModInfoRegular::nxmDescriptionAvailable` 等 4 处；接口信号签名与私有槽完全一致）。
+- 实测：`updateFromDisc parts: create` **91–94ms → 71–77ms**；`ModInfo::updateFromDisc()` **123–125ms → 99–107ms**；`measure_startup.ps1` 四轮 `titleAt` 0.91–1.03s；`allowListResize widths` 基线不变；无错误日志。
+- zip 重打（04:35:01，142.1 MB）：全新解压两轮 `titleAt` 6.26s（首次冷启动，Defender 扫描新 exe 抖动）/ **0.75s**。该次干净实例日志有 1 行预期内的更新检查失败：`Github: request for https://api.github.com/... failed ... ContentAccessDenied`（本机直连 GitHub 被拒，非启动错误）。
+- 提交：mo2-mod `c9f7789`；workspace 报告同步。
