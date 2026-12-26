@@ -435,3 +435,15 @@
   - 实测：`MainWindow first paint` 距 `show` 结束变为 **18–21ms**（两轮）；`DownloadManager::refreshList()` 在 +0.5–0.6s 变为 **0ms**（`ext 0.2 ms, meta 0.2 ms, walk 0.3 ms`）；`deferred column widths computed` 96–105ms；`error_lines=0`。
 - zip 重打（07:21:16，142.1 MB，149,027,711 B）：`test_zip26` 全新解压两轮 `bad_lines=0`，首次冷启动 `titleAt` 4.45s（Defender 扫描新 exe 抖动），直接复测热启动三轮 **0.51 / 0.53 / 0.55s**。
 - 提交：mo2-mod `43ce63d`；workspace 报告同步。
+
+### 阶段 6 更新 22：Version 列快速 sizeHint（首帧后列宽任务 99ms → 12–20ms）（2026-12-27 清晨）
+
+- 逐列拆解首帧后延迟列宽任务（临时 `VIEWPROF col` 日志，已移除）：col1 Flags 0.9ms、col2 Conflicts 0.8ms、col4 Category 1.9ms、**col7 Version 91.6ms**、col9 Priority 3.7ms，合计 99ms——Version 列占 92%。
+- 根因：`QItemDelegate::sizeHint`（`ModListVersionDelegate` 继承它）会调用 `index.data(Qt::DecorationRole)`，`ModList::data` 对 Version 列按 `updateAvailable/downgradeAvailable/version().scheme()==SCHEME_DATE` 每次新建 `QIcon` 资源对象；778 行约 85ms。临时跳过 DecorationRole 后 col7 即从 91.6ms 掉到 6.1ms，证明它才是热点（文本布局本身很便宜）。
+- 改动（mo2-mod `a08423d`，`modlistversiondelegate.h/.cpp` +103/-1 行）：
+  - 重写 `ModListVersionDelegate::sizeHint`：行高查询（`option.rect.width() < 0`）仍走基类精确 Metrics；列宽查询用 delegate 成员预缓存的三个 `QIcon`（`update_available` / `warning` / `version_date`），按与 `ModList::data` 相同的 `ModInfo` 条件选取并取 `actualSize`；文本宽度用与 `QItemDelegate::textRectangle` 等价的单行 `QTextLayout::naturalTextWidth()`（注意 `QFontMetricsF::horizontalAdvance` 在部分字符串上会小 1–3px，不能用）；边距公式保持 `4*margin + icon.width + 2*margin`。
+  - 临时 `MO2_VERIFY_VERSION_HINT` 逐行对比基类 `QItemDelegate::sizeHint`：**0 处差异**（校验代码已移除）。
+- 实测：Version 列扫描 **91.6ms → 5.2ms**；`deferred column widths computed` **96–105ms → 12–20ms**（三轮 20/12/16ms）；`allowListResize widths` 不变：`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[322,40,53,74]`；`error_lines=0`。
+- 本轮其他无效尝试（均已回退）：启动期 Rust 刷新线程降到 12/8（主窗口无稳定收益，刷新 355–366ms 变慢到 408–411ms）；延迟列宽各列顺序把 Version 提前（98–105ms 无改善）。
+- zip 重打（07:36:55，142.1 MB，149,028,808 B）：`test_zip27` 全新解压两轮 `bad_lines=0`，首次冷启动 5.14s（Defender 扫描新 exe），第二轮热启动 **0.55s**。
+- 提交：mo2-mod `a08423d`；workspace 报告同步。
