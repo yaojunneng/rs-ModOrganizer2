@@ -358,3 +358,11 @@
 - 实测：`espInfo(246)` **19ms → 6–7ms**；`PluginList::refresh()` **22ms → 10ms**；`refreshESPList` 22–26ms → **10–12ms**；`onDirectoryRefreshed` 48–52ms → **33–35ms**；`allowListResize widths` 基线不变（`espList=[305,40,53,74]`）、无 `failed to parse plugin`、`error_lines=0`。
 - zip 重打（05:49:48，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.11s（首次冷启动）/ **0.75s**。
 - 提交：mo2-mod `464b182`；workspace 报告同步。
+
+### 阶段 6 更新 15：fileTree 预取与 ModInfo 创建重叠（2026-12-27 凌晨）
+
+- `ModInfo::updateFromDisc()` 此前先并行 pre-read meta.ini（约 24ms）→ 主线程 `createFrom` 建 778 个 `ModInfo` → 再 `parallelMap(prefetch)` 并行填充每个 mod 的 fileTree 首层（24ms，`QDirFileTree::makeTree + size()`）。第一次尝试把 fileTree 扫描直接合并进 pre-read worker：结果只是把 24ms 从 prefetch 挪进 create 计数，总时长不变（并行工作量守恒）。
+- 最终改动（mo2-mod `3d8f3af`，`modinfo.cpp` + `modinfowithconflictinfo.h/.cpp`）：在 pre-read 之后、主线程 `createFrom` 循环的同时启动 4 个后台线程扫描 mod 目录生成 fileTree（较少线程数以减少与主线程内存/CPU 争用）；创建完成后 join 并把预建树通过新 `ModInfoWithConflictInfo::setPrebuiltFileTree()` 注入（内部 `m_PrefetchedFileTree` 成员供 `m_FileTree` 回调直接返回，未改动 uibase 的 `MemoizedLocked`）。
+- 实测：`prefetch(10 threads)` **24ms → 1ms**；`updateFromDisc` 99–107ms → **82–87ms**；`OrganizerCore setup` 107–123ms → **96–101ms**；`PluginList::refresh` 保持 9–10ms；`allowListResize widths` 基线不变、无 `failed to parse plugin`、`error_lines=0`。
+- zip 重打（06:01:40，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.10s（首次冷启动）/ **0.77s**；`measure_startup.ps1` 四轮 0.87–1.02s。
+- 提交：mo2-mod `3d8f3af`；workspace 报告同步。
