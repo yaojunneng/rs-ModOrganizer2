@@ -243,3 +243,21 @@
 - 优化：`resizeLists()` 只对 `Interactive` 模式的列检查 `sectionSize < 10`，跳过 `ResizeToContents`/`Stretch` 列的强制计算（这些列由 Qt 自己定宽，且首帧 `allowListResize()` 会把它们切成 `Interactive`）。
 - 验证：`resizeLists` **321–335ms → 0ms**；`allowListResize` 日志列宽与基线逐项一致（`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`），视觉布局不变；`MainWindow setup` 1652ms → 1535ms（净省约 117ms，一部分宽度计算被推迟到首帧触发）。另外将 DataTab/DownloadsTab/SavesTab、refreshFilters/readSettings 的 debug 分段日志保留便于后续排查。
 - 提交：mo2-mod 最新提交（mainwindow.cpp），workspace 报告同步，zip 重打。
+
+### 阶段 6 更新 3：show 前冻结列模式 + 刷新后一次性算内容列宽（2026-12-27 凌晨）
+
+- 进一步细分发现上一轮只是把列宽计算推迟了：干净实例上没有保存的列宽状态，`ModListView::setup()` 会把所有列设为 `ResizeToContents`，于是 `QWidget::show()` 里的每一次布局/`Resize` 都重算全部 778 行的 delegate 宽度（实测约 6 次，单次 80–250ms），`readSettings()` 的 `resize(1300,800)` 又触发一次；合计约 0.9–1.0s。
+- 新增环境变量门控的事件级分析器 `MO2_EVENTPROF`（`moapplication.cpp`，默认不启用）：在 `mainWindow.show()` 期间按事件类型归属耗时并打印 ≥6ms 的间隔与对象链，定位到全部大间隔都在 `ModListView/modList` 的 viewport/header `Resize` 上。
+- 改动（mo2-mod `610be3a`，同步 4 个文件）：
+  - `mainwindow.cpp` `resizeLists()`：把这些 `ResizeToContents` 列在构造期用廉价表头文本宽 `sectionSizeHint()` 冻结为 `Interactive`，避免 show/布局反复按内容重算。注意不能逐列 `setSectionResizeMode()`：每次会投递延迟重算，下一次 `visualIndex()/sectionResizeMode()` 会同步执行它，导致每换一列就重扫剩余列（实测 409ms）；改为一次全局 `setSectionResizeMode(Interactive)`（再恢复 `COL_NAME` 为 `Stretch`）后降为 0ms。
+  - 新增 `MainWindow::finalizeFrozenModListWidths()`：等目录刷新完成信号（`onDirectoryStructureChanged`，首帧绘制前）后，用与 Qt 私有 `QHeaderViewPrivate::resizeSections()` 相同的公式 `max(view content hint, header text hint)` 一次性计算并应用真实内容宽；`paintEvent` 首帧路径也保留一次兜底调用。不能更早算：构造期冲突/BSA 数据尚未刷新完，Conflicts 列会按不完整数据算成 61px（应为 120px）。
+  - `mainwindow.h` 增加冻结列列表与待应用标志；`modlistview.h` 新增公开 `contentWidthHint(int)` 包装（`QTreeView::sizeHintForColumn` 是 protected）。
+- **实测（干净测试实例 V3test，185,408 文件 / 778 mod）**：
+  - `window show timing: show` **942–1007ms → 33–209ms**（含一次必要的 778 行 items layout ~178ms）；`show` 内事件归属从 ~754ms 降到 ~178ms。
+  - `readSettings restoreGeometry` **162–165ms → 4–10ms**；`DownloadManager::refreshList` **304–338ms → 70–91ms**。
+  - `MainWindow setup` **1500–1625ms → 759–854ms**；`finalizeFrozenModListWidths` 约 226–241ms（本身即此前首帧也要付的一次内容宽度/冲突懒计算）。
+  - `allowListResize widths` 与基线逐项一致：`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`，无视觉/列宽回归；`error_lines=0`。
+  - `measure_startup.ps1` 干净实例到窗口标题：**1.44–1.55s**（本轮前约 2.3–2.5s）；已保存几何状态场景（把真实 V3 的 `[Geometry]` 拷入测试实例模拟老用户）：`MainWindow setup 768ms`，列宽保持 V3 自己保存的值（不触发冻结路径）。
+  - 插件加载 198–202ms、`updateFromDisc` 121–168ms、`setupUi` 459–531ms；剩余可继续压的方向：`setupUi`、778 行 items layout (~170ms)、首帧前内容列宽/冲突懒计算 (~230ms)、插件加载 (~200ms)。
+- 便携 zip 重打并验证：`MO2-2.5.2-Rust-Portable.zip` 142.1 MB（mtime 2026-12-27 03:34），全新解压两轮启动 `titleAt` 3.21s（首次冷启动）/ 1.2s，标题正常，`error_lines=0`。
+- 提交：mo2-mod `610be3a`；workspace 报告同步。
