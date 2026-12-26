@@ -366,3 +366,12 @@
 - 实测：`prefetch(10 threads)` **24ms → 1ms**；`updateFromDisc` 99–107ms → **82–87ms**；`OrganizerCore setup` 107–123ms → **96–101ms**；`PluginList::refresh` 保持 9–10ms；`allowListResize widths` 基线不变、无 `failed to parse plugin`、`error_lines=0`。
 - zip 重打（06:01:40，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.10s（首次冷启动）/ **0.77s**；`measure_startup.ps1` 四轮 0.87–1.02s。
 - 提交：mo2-mod `3d8f3af`；workspace 报告同步。
+
+### 阶段 6 更新 16：updateBSAList 优化（2026-12-27 凌晨）
+
+- 首帧前 `refreshBSAList` 23 ms 拆解（临时打点已移除）：`archives()` 0、`enabledArchives()` 0、**`MainWindow::updateBSAList` 22 ms**、`archivesWriter().write()` 0。
+- 原因：`updateBSAList` 用 `findFiles("", ...)` 遍历虚拟根目录所有文件并拼完整路径找插件；`hasAssociatedPlugin` 对每个 BSA 遍历全部插件、每次创建 `QFileInfo` 并查 `state()`；每 BSA 还 `QTreeWidget::findItems()` 线性查顶层 mod 项；对每个根文件先无条件构造 `QFileInfo`。
+- 改动（mo2-mod `041ec86`，`mainwindow.cpp`）：ACTIVE 插件基名直接取自 `pluginList()->pluginNames()` + `state()` 预计算一次；根文件按 `.bsa`/`.ba2` 后缀过滤后再构造 `QFileInfo`；顶层 mod 项用大小写不敏感的 `QHash<QString, QTreeWidgetItem*>` 索引（等价原 `findItems(Qt::MatchFixedString)` 大小写不敏感匹配）。
+- 实测：`updateBSAList` **22ms → 4ms**；`refreshBSAList` **23ms → 4–5ms**；`onDirectoryRefreshed` 33–37ms → **15–16ms**；`PluginList::refresh` 保持 9–10ms；`allowListResize widths` 基线不变；`error_lines=0`。
+- zip 重打（06:06:33，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.08s（首次冷启动）/ **0.78s**；`measure_startup.ps1` 四轮（负载恢复后）0.85–1.03s。
+- 提交：mo2-mod `041ec86`；workspace 报告同步。
