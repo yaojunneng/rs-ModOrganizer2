@@ -402,3 +402,18 @@
   - `error_lines=0`（仅 +1s 的 GitHub 更新检查被拒，属预期内网络错误）。`measure_mem.ps1`：Rust 模式工作集 **361.2 MB**（本轮前 359.4–359.5 MB，+1–2 MB 噪声/新增 fallback engine 缓存），C++ 模式 469–470 MB（前 466.7–467.4 MB）；最终字体库与原路径一致，无额外常驻大块。
 - zip 重打（06:49:04，142.1 MB，149,027,167 B）：`test_zip23` 全新解压两轮 `bad_lines=0`，`titleAt` 1.98s（首次冷启动）/ **0.54s**（热；本轮前 0.75–0.77s）。
 - 提交：mo2-mod `5ccb24e`；workspace 报告同步。临时诊断代码（VIEWPROF/STACKPROF/proxy 计数）已全部清理，构建源码与仓库差异仅剩上述字体预热改动。
+
+### 阶段 6 更新 19：首秒响应平滑与无效尝试记录（2026-12-27 凌晨）
+
+- 采样/细分结论（均为临时探针，已清理）：
+  - 用主线程栈采样器对 `MainWindow` 构造期采样（`MO2_CTOR_SPROF`，`timeBeginPeriod(1)` 后 89 个 1ms 样本）：`setupUi` 129ms 分散在大量 QWidget/QAction/图标构建上，最大单点仅 6 个样本（`win32u` 系统调用），无单一热点可摘；属正常 UI 构建成本。
+  - `DownloadManager::refreshList()` 日志 44–55ms，但核心扫描仅 `ext 0.7 ms, meta 0.2 ms, walk 0.4 ms`、`emit update(-1)` 0.1ms、`endResetModel` 0ms；耗时来自 `ScopedDisableDirWatcher::~ → endDisableDirWatcher()` 的 `QCoreApplication::processEvents()`，它顺带泵出了首帧绘制（`MainWindow first paint` 就发生在其中），并非白耗；未改动。
+  - `espList` Name 列宽 305→322（+17px）并非刷新时序：提前刷新试验中即使 `onDirectoryRefreshed` 早于首帧仍为 322；与字体预热路径触发字体库填充后导致 `espList` sizeHint 文本测量略宽有关，属 17px 级别布局差，内容/交互无变化。
+- **无效尝试（已回退）**：把 `startDeferredRefresh()` 提前到 `MOSplash` 构造前（环境门控 `MO2_EARLY_REFRESH` A/B，2 轮）：`splash activate` 因与 16 个 Rust worker 争用从 27–30ms 涨到 69–77ms，`MainWindow show` 55–83ms 略差；首帧绘制反而推迟 0–92ms（行刷新提前约 45–60ms 完成），总体不划算，已回退并保留原顺序。
+- 改动（mo2-mod `6128f30`，`moapplication.cpp` + `organizercore.cpp`，共 +7/-6 行）：把主线程开销明确的后台任务移出前 2.5 秒，避免用户刚看到窗口就点 Launch 时与主线程尖峰相撞：
+  - `checkForUpdates()` 的 QNetworkAccessManager 首次初始化（实测 75ms）由 +1.0s 推迟到 **+2.5s**；
+  - 晚期诊断（`Settings::dump` + 环境/模块兼容性枚举 + OpenSSL DLL 版本加载，合计 ~100ms）由 +1.4s 推迟到 **+3.5s**；`storeSettings()` 保持 +0.7s（3ms）。
+  - 首帧后列宽校正仍保持 +0.3s（实测 140ms，占位宽在此 profile 下与精确值一致）。
+- 实测：`MainWindow first paint` 23:06:10.574，`settings:` dump 出现在 23:06:14.044（+3.47s），OpenSSL 版本 23:06:14.092；`deferred column widths computed in 140 ms` 在 11.014（+0.44s）；`error_lines=0`。`measure_startup.ps1` 一轮：RUST `titleAt` 0.68/0.78s、C++ 0.66/0.66s（无回退）；V3test 热启动 `window show 69 ms`、`DirectoryRefresher 359 ms`、`onDirectoryRefreshed 14 ms`。
+- zip 重打（07:07:28，142.1 MB，149,027,052 B）：`test_zip24` 全新解压两轮 `bad_lines=0`，`titleAt` 1.93s（首次冷启动）/ **0.58s**（热）。
+- 提交：mo2-mod `6128f30`（本节）+ `5ccb24e`（更新 18）；workspace 报告同步。
