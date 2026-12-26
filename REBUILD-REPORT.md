@@ -201,3 +201,14 @@
 - 验证：启动日志全部 14 个插件加载成功（BSA Extractor/Packer、FNIS Checker、Basic diagnosis、Skyrim SE、BAIN/Bundle/Fomod/Manual/Simple/BAIN Wizard installers、Python Proxy、Preview Base/Bsa），无 failed to load plugin；首次运行安装 wizard Python 包需 ~1.4s（生成 __pycache__），二次启动插件加载 209ms。
 - 另外尝试了 VFS 文件节点并行插入（按父目录哈希分片），实测因共享内存分配器竞争反而变慢（1339ms vs 865ms），已回退，保留 865ms 版本；并行枚举 + 串行插入仍是当前最优 VFS 方案。
 - 便携 zip 已重打，包含全部新插件、`Qt6Concurrent.dll` 与最新 `usvfs_x64.dll`。
+
+### 阶段 5 更新：插件集基本对齐 V3（2026-12-27 凌晨）
+
+- 通过镜像查询 ModOrganizer2 组织仓库列表，找到缺失插件的正确仓库并继续构建：
+  - modorganizer-tool_inieditor`（`acd9dae`）→ 安装 `inieditor.dll`（INI Editor）
+  - `modorganizer-tool_inibakery`（`de678f7`）→ `inibakery.dll`（INI Bakery）
+  - `modorganizer-preview_dds`（`028af7e`）→ `DDSPreview.py` + `plugins/data`（DDS Preview）
+  - `modorganizer-installer_fomod_csharp`（`4928105`）→ `installer_fomod_csharp.dll`（Fomod Installer C#）
+  - 以上 4 个编译安装均 `DEP_OK`；`installer_ncc` 因旧工程 `requires_project` 不兼容当前 CMake 框架配置失败，暂缺；`installer_omod` 仍因缺 .NET OMODFramework/RtfPipe 依赖缺失；`basic_games`（大仓库，SkyrimSE 不需要）暂未拉取。
+- 当前 17 个插件全部加载成功且无错误日志：BSA Extractor/Packer、FNIS Checker、Basic diagnosis、Skyrim SE Support、INI Bakery、INI Editor、BAIN/Bundle/Fomod/Fomod C#/Manual/Simple/BAIN Wizard installers、Python Proxy、DDS Preview、Preview Base/Bsa。插件加载 418ms（Python 的 DDSPreview.py/wizard 导入占 ~200ms）。
+- 便携 zip 再次重打包含新插件（及 plugins/data）并验证全新解压。
