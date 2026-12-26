@@ -229,3 +229,10 @@
   - `modinfo.h/.cpp`：`ModInfo::updateFromDisc` 先收集 778 个 mod 目录，用 `refreshThreadCount` 个线程并行调用 `preReadMeta` 填充 `std::vector<ModInfoPreRead>`，再按原顺序在主线程 `createFrom(dir, core, &pre[i])`。
 - **实测**：`updateFromDisc parts: create` 267ms → **104–113ms**；`ModInfo::updateFromDisc()` 296–312ms → **136–147ms**（≈省 150–200ms）；主窗口 setup 2.27–2.54s（两次），Rust 刷新 185,408 文件 ~340–370ms 正常，无错误日志。
 - zip 已重打包含最新 exe。
+
+### 阶段 6 更新：DDSPreview 延迟导入（2026-12-27 凌晨）
+
+- 新增官方插件后，启动 `PluginContainer::loadPlugins()` 从 ~80ms 涨到 418ms，主因是 `DDSPreview.py` 顶层导入 `PyQt6.QtOpenGL/QtOpenGLWidgets/QtWidgets/QtGui` 和 DDS 解析器约 240ms，以及 Python 插件解释器/`installer_wizard` 导入。
+- 优化：把 `DDSPreview.py` 拆成轻量特插件壳（仅依赖已加载的 `mobase`）+ `plugins\data\DDSPreviewImpl.py`（重型 Qt/OpenGL/DDS 类与 `make_preview()` 控件构建逻辑），壳在第一次 `genFilePreview/genDataPreview/previewFromDDSFile` 时才用 importlib 按路径加载 Impl，并按当前插件设置构造 `DDSOptions/ColourChannels/DDSChannelManager`；`settings()` 的通道默认值改回字面量 `"RGBA"`，`tr()` 才导入 `QCoreApplication`。
+- 验证：`python -m py_compile` 两文件通过；启动日志 `PluginContainer::loadPlugins()` **418ms → 203ms**，`DDS Preview Plugin` 正常加载且不再误扫 `DDSPreviewImpl.py`（已移到 `plugins\data\`），无错误日志。
+- 补丁同步在 workspace `patches/plugins/preview_dds/`；zip 重打。
