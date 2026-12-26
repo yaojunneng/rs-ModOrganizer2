@@ -375,3 +375,12 @@
 - 实测：`updateBSAList` **22ms → 4ms**；`refreshBSAList` **23ms → 4–5ms**；`onDirectoryRefreshed` 33–37ms → **15–16ms**；`PluginList::refresh` 保持 9–10ms；`allowListResize widths` 基线不变；`error_lines=0`。
 - zip 重打（06:06:33，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.08s（首次冷启动）/ **0.78s**；`measure_startup.ps1` 四轮（负载恢复后）0.85–1.03s。
 - 提交：mo2-mod `041ec86`；workspace 报告同步。
+
+### 阶段 6 更新 17：首帧后列宽计算并行预热冲突标志（2026-12-27 凌晨）
+
+- 首帧后的延迟精确列宽计算（原 212–213ms）主要由两段主线程工作组成：首个图标列扫描触发所有 mod 的懒冲突检查（~133ms），Version 列文本排版 ~85ms。尝试只预热 `isValid()` 校验无效（仍 212–213ms，验证不是主因）；改为后台 4 线程并行调用 `ModInfo::getConflictFlags()`：`m_Conflicts` 是 `MemoizedLocked`（自带互斥）且 `doConflictCheck()` 只读目录结构，与主线程宽度计算并发安全。
+- 改动（mo2-mod `ee261c7`，`mainwindow.cpp`）：首帧 `paintEvent` 之后 300ms 的列宽计算 lambda 里先启动 4 个 worker 预热所有 mod 的 conflict flags，再在主线程计算列宽，结束后 join。
+- 实测：`deferred column widths computed` **212–213ms → 136–142ms**（首帧后主线程冻结减少约 70ms）；`allowListResize widths` 基线不变；`error_lines=0`。
+- 其他本轮调查（未改代码）：`installer_fomod_csharp.dll` 依赖 `mscoree.dll`（加载 26ms 来自 CLR 初始化，延迟加载会改变安装器注册顺序，未动）；`mobase.cpp` 只移顶层 `PyQt6.QtGui/QtWidgets` 导入后插件加载仍 117–128ms 无收益（已回退）；最小 Qt 探针对中文项首次 `QStyledItemDelegate::sizeHint` 仅 10ms（MO2 里 ~205ms 的首次布局成本未在探针复现，保留现状）。
+- zip 重打（06:14:22，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.10s（首次冷启动）/ **0.77s**。
+- 提交：mo2-mod `ee261c7`；workspace 报告同步。
