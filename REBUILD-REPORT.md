@@ -178,3 +178,13 @@
 - **实测**：同一 `run whoami/vfstest` CLI 探针 VFS 映射 **1289ms → 1230ms**（相对最初 2702ms **-54.5%**；-1472ms）。
 - **正确性复验**：`vfstest.exe` 虚拟路径仍读到 `FA57C0DE03020001000000006A3F7F31` 与 mod 源文件一致；探针退出码 0。
 - 当前 1230ms 大致：共享内存节点插入/分配仍最大头（~750ms），句柄枚举 + NtQuery ~400ms，其余为节点/字符串杂项。下一步方向：减少每节点剩余的 shared_ptr 控制块分配或改用更紧凑的索引结构、并行按顶层虚拟目录分片建树。
+
+### 阶段 4 更新 5：批量并行枚举，VFS 映射 1230ms → 864ms（2026-12-27 凌晨）
+
+- 1230ms 里约 400–450ms 是枚举（单线程逐 mod 目录遍历），约 750ms 是共享树串行插入。把枚举并行化、插入保持原顺序：
+- 改动：
+  - `usvfs.h` + `usvfs.cpp`：新增导出 API `usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest* requests, size_t count, size_t threadCount)`。阶段 1 用 `threadCount` 个工作线程并行把每个请求的源目录树用相对句柄 + 流式枚举展开成内存条目表（`nameU8` / `linkTarget` / `parentSlot` / `isDir` / inverseDest）；阶段 2 按请求原顺序串行插入共享红向树（与原逐条调用相同的覆盖优先级语义；`bad_alloc` 时 `grow()` 后整体重试，异常 flags/布局回退单条函数）。
+  - `usvfsconnector.cpp`：`updateMapping` 在非进度框路径（常规 <2048 映射）把连续目录 mapping 打成一批调用 batch API（线程数 `min(hardware_concurrency,16)`），文件 mapping 保持原位置顺序；超大批仍走带进度框的原路径。
+- **实测**：同 `run whoami/vfstest` CLI 探针（V3test，518 目录 + 188k 文件）VFS 映射 **1230ms → 864–867ms**（对比初版 2702ms 快 **3.1×**，-1835ms，-68%）；探针总耗时 3.8s → 3.55s（vfstest 3.23s）。
+- **正确性复验**：`vfstest.exe` 虚拟路径仍返回 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，与 mod 源文件一致。
+- 提交：usvfs 仓库最新提交（batch API）、mo2-mod（usvfsconnector 接入）、workspace 报告与 `patches/usvfs/`（含 inc/usvfs.h）。便携 zip 已重打。

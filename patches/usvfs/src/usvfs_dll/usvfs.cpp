@@ -36,6 +36,8 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 // that they're not completely compatible
 #include <filesystem>
 #include <chrono>
+#include <atomic>
+#include <thread>
 
 namespace bfs = boost::filesystem;
 namespace ush = usvfs::shared;
@@ -1017,6 +1019,287 @@ BOOL WINAPI usvfsVirtualLinkDirectoryStatic(LPCWSTR source, LPCWSTR destination,
     }
   } catch (const std::exception &e) {
     spdlog::get("usvfs")->error("failed to copy file {}", e.what());
+    SetLastError(ERROR_INVALID_DATA);
+    return FALSE;
+  }
+}
+
+struct BatchLinkEntry {
+  std::string nameU8;
+  std::string linkTarget;   // full source path; directories end with '\\'
+  std::string inverseDest;  // only for exe/dll files
+  uint32_t parentSlot = 0;  // 0 = request destination root
+  bool isDir = false;
+  bool inverse = false;
+};
+
+struct BatchEnumState {
+  const std::vector<std::string> *skipDirectories = nullptr;
+  const std::vector<std::string> *skipFileSuffixes = nullptr;
+  std::vector<BatchLinkEntry> *entries = nullptr;
+  struct ChildDir {
+    std::wstring nameW;
+    std::string nameU8;
+    uint32_t slot = 0;
+  };
+  std::vector<ChildDir> childDirs;
+  uint32_t currentSlot = 0;
+  std::string sourceDirU8Slash;
+  std::string destDirU8Slash;
+};
+
+static void batchEnumEntry(void *rawCtx, LPCWSTR fileName, size_t nameLen, ULONG attributes)
+{
+  auto &c = *static_cast<BatchEnumState *>(rawCtx);
+  if (nameLen == 1 && fileName[0] == L'.') {
+    return;
+  }
+  if (nameLen == 2 && fileName[0] == L'.' && fileName[1] == L'.') {
+    return;
+  }
+
+  const std::string nameU8 = utf16ToUtf8(fileName, nameLen);
+  if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+    if (fileNameInSkipDirectories(nameU8, *c.skipDirectories)) {
+      return;
+    }
+    BatchLinkEntry e;
+    e.nameU8 = nameU8;
+    e.isDir = true;
+    e.parentSlot = c.currentSlot;
+    e.linkTarget = c.sourceDirU8Slash + nameU8 + "\\";
+    c.entries->push_back(std::move(e));
+    const uint32_t slot = static_cast<uint32_t>(c.entries->size());
+    c.childDirs.push_back({std::wstring(fileName, nameLen), nameU8, slot});
+  } else {
+    if (fileNameInSkipSuffixes(nameU8, *c.skipFileSuffixes)) {
+      return;
+    }
+    BatchLinkEntry e;
+    e.nameU8 = nameU8;
+    e.isDir = false;
+    e.parentSlot = c.currentSlot;
+    e.linkTarget = c.sourceDirU8Slash + nameU8;
+    if (shouldAddToInverseTree(nameU8)) {
+      e.inverse = true;
+      e.inverseDest = c.destDirU8Slash + nameU8;
+    }
+    c.entries->push_back(std::move(e));
+  }
+}
+
+static void enumerateDirBatch(HANDLE dirHandle, const std::wstring &sourceDirW,
+                              const std::string &sourceDirU8Slash,
+                              const std::string &destDirU8Slash, uint32_t currentSlot,
+                              std::vector<BatchLinkEntry> &entries,
+                              const std::vector<std::string> &skipDirectories,
+                              const std::vector<std::string> &skipFileSuffixes)
+{
+  BatchEnumState state;
+  state.skipDirectories = &skipDirectories;
+  state.skipFileSuffixes = &skipFileSuffixes;
+  state.entries = &entries;
+  state.currentSlot = currentSlot;
+  state.sourceDirU8Slash = sourceDirU8Slash;
+  state.destDirU8Slash = destDirU8Slash;
+  state.childDirs.reserve(8);
+
+  winapi::ex::wide::quickForEachFileInHandle(dirHandle, &state, &batchEnumEntry);
+
+  const std::wstring sourcePrefix = sourceDirW + L"\\";
+  for (const auto &child : state.childDirs) {
+    const std::wstring childSourceW = sourcePrefix + child.nameW;
+    const std::string childSourceU8Slash = sourceDirU8Slash + child.nameU8 + "\\";
+    const std::string childDestU8Slash = destDirU8Slash + child.nameU8 + "\\";
+    HANDLE childHandle = winapi::ex::wide::openRelativeDirectoryForEnumeration(
+        dirHandle, child.nameW.c_str(), child.nameW.size());
+    if (childHandle != INVALID_HANDLE_VALUE) {
+      enumerateDirBatch(childHandle, childSourceW, childSourceU8Slash,
+                        childDestU8Slash, child.slot, entries, skipDirectories,
+                        skipFileSuffixes);
+      ::CloseHandle(childHandle);
+    }
+  }
+}
+
+struct BatchRequestData {
+  std::wstring source;
+  std::wstring dest;
+  unsigned int flags = 0;
+  bool batchable = false;
+  std::vector<BatchLinkEntry> entries;
+};
+
+static void enumerateBatchRequest(BatchRequestData &req,
+                                  const std::vector<std::string> &skipDirectories,
+                                  const std::vector<std::string> &skipFileSuffixes)
+{
+  std::wstring findDir = req.source;
+  if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
+    findDir = LR"(\\?\)" + findDir;
+  }
+  HANDLE h = winapi::ex::wide::openDirectoryForEnumeration(findDir.c_str());
+  if (h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  const std::string rootSourceU8Slash =
+      ush::string_cast<std::string>(req.source.c_str(), ush::CodePage::UTF8) + "\\";
+  const std::string rootDestU8Slash =
+      ush::string_cast<std::string>(req.dest.c_str(), ush::CodePage::UTF8) + "\\";
+  enumerateDirBatch(h, req.source, rootSourceU8Slash, rootDestU8Slash, 0, req.entries,
+                    skipDirectories, skipFileSuffixes);
+  ::CloseHandle(h);
+}
+
+BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *requests,
+                                                    size_t count, size_t threadCount)
+{
+  if (requests == nullptr && count > 0) {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  if (count == 0) {
+    return TRUE;
+  }
+
+  try {
+    std::vector<BatchRequestData> data(count);
+    std::vector<size_t> parallelIndices;
+    parallelIndices.reserve(count);
+
+    for (size_t i = 0; i < count; ++i) {
+      data[i].source = requests[i].source ? requests[i].source : L"";
+      data[i].dest = requests[i].destination ? requests[i].destination : L"";
+      data[i].flags = requests[i].flags;
+      const bool unsupported =
+          (requests[i].flags &
+           (LINKFLAG_FAILIFEXISTS | LINKFLAG_FAILIFSKIPPED | LINKFLAG_MONITORCHANGES)) != 0 ||
+          ((requests[i].flags & LINKFLAG_RECURSIVE) == 0);
+      data[i].batchable = !unsupported;
+      if (data[i].batchable) {
+        parallelIndices.push_back(i);
+      }
+    }
+
+    const auto skipDirectories = context->skipDirectories();
+    const auto skipFileSuffixes = context->skipFileSuffixes();
+
+    // phase 1: parallel enumeration of all batchable requests
+    if (!parallelIndices.empty()) {
+      size_t workers = threadCount == 0 ? std::thread::hardware_concurrency() : threadCount;
+      workers = std::max<size_t>(1, std::min<size_t>(workers, parallelIndices.size()));
+      if (workers <= 1) {
+        for (size_t idx : parallelIndices) {
+          enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
+        }
+      } else {
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> pool;
+        pool.reserve(workers);
+        for (size_t t = 0; t < workers; ++t) {
+          pool.emplace_back([&]() {
+            for (;;) {
+              const size_t k = next.fetch_add(1, std::memory_order_relaxed);
+              if (k >= parallelIndices.size()) {
+                break;
+              }
+              enumerateBatchRequest(data[parallelIndices[k]], skipDirectories,
+                                    skipFileSuffixes);
+            }
+          });
+        }
+        for (auto &th : pool) {
+          th.join();
+        }
+      }
+    }
+
+    // phase 2: serial insertion in request order (same overwrite semantics)
+    for (int attempt = 0;; ++attempt) {
+      try {
+        for (size_t i = 0; i < count; ++i) {
+          auto &req = data[i];
+          if (!req.batchable) {
+            usvfsVirtualLinkDirectoryStatic(req.source.c_str(), req.dest.c_str(), req.flags);
+            continue;
+          }
+          if (!assertPathExists(context->redirectionTable(), req.dest.c_str())) {
+            continue;
+          }
+          const auto sep = req.dest.find_last_of(L"\\/");
+          const std::wstring parentW =
+              (sep == std::wstring::npos) ? std::wstring() : req.dest.substr(0, sep);
+          const std::wstring leafW =
+              (sep == std::wstring::npos) ? req.dest : req.dest.substr(sep + 1);
+          const std::string leafU8 =
+              leafW.empty()
+                  ? std::string()
+                  : ush::string_cast<std::string>(leafW.c_str(), ush::CodePage::UTF8);
+          auto parentNode =
+              parentW.empty()
+                  ? usvfs::RedirectionTree::NodePtrT()
+                  : context->redirectionTable()->findNode(bfs::path(parentW));
+          if (!parentNode) {
+            usvfsVirtualLinkDirectoryStatic(req.source.c_str(), req.dest.c_str(),
+                                            req.flags);
+            continue;
+          }
+
+          const bool overwriteDirs = (req.flags & LINKFLAG_CREATETARGET) != 0;
+          const auto treeFlags = static_cast<usvfs::shared::TreeFlags>(
+              usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(req.flags));
+          const std::string sourceU8 =
+              ush::string_cast<std::string>(req.source.c_str(), ush::CodePage::UTF8) +
+              "\\";
+          auto destNode = context->redirectionTable().addChildNode(
+              parentNode, leafU8, usvfs::RedirectionDataLocal(sourceU8), treeFlags,
+              overwriteDirs);
+          if (!destNode) {
+            destNode = parentNode.get().get()->node(leafU8);
+          }
+          if (!destNode) {
+            continue;
+          }
+
+          std::vector<usvfs::RedirectionTree::NodePtrT> slots(req.entries.size() + 1);
+          slots[0] = destNode;
+          for (size_t j = 0; j < req.entries.size(); ++j) {
+            const auto &e = req.entries[j];
+            auto &parent = slots[e.parentSlot];
+            if (!parent) {
+              continue;
+            }
+            if (e.isDir) {
+              auto node = context->redirectionTable().addChildNode(
+                  parent, e.nameU8, usvfs::RedirectionDataLocal(e.linkTarget), treeFlags,
+                  overwriteDirs);
+              if (!node) {
+                node = parent.get().get()->node(e.nameU8);
+              }
+              slots[j + 1] = node;
+            } else {
+              context->redirectionTable().addChildNode(
+                  parent, e.nameU8, usvfs::RedirectionDataView{e.linkTarget.c_str()},
+                  static_cast<usvfs::shared::TreeFlags>(0), true);
+              if (e.inverse) {
+                context->inverseTable().addFile(
+                    bfs::path(e.linkTarget.c_str()),
+                    usvfs::RedirectionDataLocal(e.inverseDest), true);
+              }
+            }
+          }
+        }
+        context->updateParameters();
+        return TRUE;
+      } catch (const bip::bad_alloc &) {
+        if (attempt >= 8) {
+          throw;
+        }
+        context->redirectionTable().grow();
+      }
+    }
+  } catch (const std::exception &e) {
+    spdlog::get("usvfs")->error("failed batch link: {}", e.what());
     SetLastError(ERROR_INVALID_DATA);
     return FALSE;
   }
