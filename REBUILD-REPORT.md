@@ -323,3 +323,10 @@
 - 实测：`log and checks` **21–22ms → 2ms**；晚期诊断在 +1.4s 输出 `settings:` / 模块列表 / 兼容性检查 / OpenSSL 版本，无回归；另复核 `finalizeFrozenModListWidths 0ms`、`MainWindow setup 408–420ms`、`deferred column widths computed in 220–226ms`；`measure_startup.ps1` 四轮 `titleAt` **0.88–0.97s**；`error_lines=0`。
 - zip 重打（05:04:06，142.1 MB）：全新解压两轮 `titleAt` 2.35s（首次冷启动）/ **0.78s**，`bad_lines=0`。
 - 提交：mo2-mod `495970e`；workspace 报告同步。
+
+### 阶段 6 更新 11（调查记录，均未采用并已回退）：WebEngine delay-load 不可行 / splash 激活回退（2026-12-27 凌晨）
+
+- **WebEngine delay-load 尝试**：`ModOrganizer.exe` 直接导入 152 MB 的 `Qt6WebEngineCore.dll`、`Qt6WebEngineWidgets.dll`、`Qt6WebChannel.dll`（还连带 Qml/Quick/Positioning 等十几个 Qt DLL）并在进程启动时全部由系统 loader 加载。尝试用 MSVC `/DELAYLOAD`（CMake `target_link_options` + `delayimp.lib`）推迟到真正打开内嵌浏览器/更新对话框时再加载：首次链接因 `QWebEngineView::staticMetaObject`/`QWebEnginePage::staticMetaObject` 数据符号被 moc 子类（BrowserView、MarkdownPage、NexusTabWebpage 的 Q_OBJECT）引用而报 LNK1194；随后把这三个类去 Q_OBJECT 改 `std::function` 回调和 `dynamic_cast` 后链接成功，确认导入表变为 delay load imports，启动日志的已加载模块列表不再含 WebEngine/Qml/Quick，`measure_startup.ps1` 四轮 `titleAt` 由 0.88–0.97s 降到 **0.78–0.87s**（约省 100ms 进程启动时间）。
+- **但运行时加载不可用**：用临时环境钩子实际调用时，`QWebEngineProfile::defaultProfile()`、甚至仅 `QLibrary::load("Qt6WebEngineCore.dll")` 或 `Qt6WebEngineWidgets.dll` 都会让进程 100% CPU 卡住（等待 30s 未返回，`TotalProcessorTime` 31.8s），说明该 Qt 6.7.1/Windows 构建的 QtWebEngine 必须在 QApplication 创建之前随进程启动加载，延迟到运行时加载会死循环。因此 delay-load 方案不可行，已全部回退（恢复 Q_OBJECT/信号/qobject_cast、移除 CMake/pragma/钩子），重建为已提交版本并验证（`finalizeFrozenModListWidths 0ms`、`MainWindow first paint` 正常、列宽基线一致、`MainWindow setup 397ms`、`show 229ms`、`splash 62ms`）。
+- **splash 激活实验**：去掉 `ss_->activateWindow()` 后 `splash` 62ms→33–37ms，但主窗口 `show()` 从 229ms 涨到 281–301ms（净慢 ~35ms），同样回退。
+- 结论：当前交付 zip 仍为 05:04:06 版（对应 mo2-mod `495970e`，已验证 `ziptest17` 热启 0.78s）；两仓库无未提交改动。
