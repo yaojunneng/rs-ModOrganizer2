@@ -271,3 +271,13 @@
 - `log and checks` 阶段（此前 52–105ms）拆分：`env.dump()` **44ms**（安全软件查询、每模块版本信息）+ `QSslSocket::sslLibraryVersionString()` **59ms**（为读版本号加载 6.4MB libcrypto/libssl）都是纯诊断信息；改为窗口 show 之后 `QTimer::singleShot(700, ...)` 延迟执行（实际日志出现在首帧绘制后约 0.35s）。同时 `settings` 阶段（此前 89–109ms）几乎全是 `purgeOldFiles()` 的 `removeOldFiles()`：当日志目录 usvfs 日志超过 5 个时用 `shellDelete()` 删 1 个文件触发 shell COM 初始化约 **92ms**；改为 `QFile::remove` 循环（mo2-mod `ecfe9e6`）。实测 `settings` **89–109ms → 1–2ms**，`log and checks` **52–105ms → 22–23ms**。
 - 汇总实测（V3test，185,408 文件 / 778 mod，热缓存探针）：`plugins 118–124ms`、`OrganizerCore setup 133ms`、`splash 61ms`、`MainWindow setup 494–551ms`（其中真实 setupUi 137–152ms、show 191–201ms）、`finalizeFrozenModListWidths 214–219ms`、`DownloadManager::refreshList`（含 finalize+首帧 allowListResize）327–336ms、`allowListResize widths` 与基线逐项一致、`error_lines=0`；`measure_startup.ps1` 四轮 `titleAt` **1.00–1.06s**（本轮开始时 1.44–1.55s，更早 2.3–2.5s）。
 - 提交：mo2-mod `a2a7160`（WebEngine 惰性配置）、`ecfe9e6`（延迟诊断 + 旧日志清理）；workspace 增加 wizard 补丁并同步报告。便携 zip 重打（03:50，142.1 MB）：全新解压两轮 `titleAt` 2.59s（首次冷启动）/ **0.88s**，wizard 补丁已包含，`error_lines=0`。
+
+### 阶段 6 更新 5：show 布局与 finalize 列宽成本定性（2026-12-27 凌晨）
+
+- 尝试继续压缩干净实例 `show()` 的 ~190ms 与 `finalizeFrozenModListWidths` 的 ~220ms，逐层定位后结论如下：
+  - `show()` 的 ~160ms 是**首次 CJK 文本排版的一次性字体回退初始化**：冷状态下逐列对第 0 行调用 delegate `sizeHint`，Category 列（中文类目名）166ms、其余 10 列均 ~0ms；之后 `sizeHintForRow(0)` 对可见列全部 <0.1ms、`QTreeView::doItemsLayout` 冷 1.7ms。这笔成本在首次绘制任何中文文本时都会付，不是布局循环本身，无法靠改遍历/缓存省掉（布局/模型遍历实测 1–3ms：index 遍历 2ms、flags/hasChildren/isExpanded 全 0ms）。
+  - 发现并保留一个小优化（mo2-mod `6a39e6f`）：`ModFlagIconDelegate`/`ModConflictIconDelegate` 的 `sizeHint` 高度恒为 20px，但 `QTreeView::indexRowSizeHint()` 求行高时（`option.rect.width() == -1`）仍会调用 `getNumIcons()`（分隔符行会合并子项冲突标志、触发懒冲突计算）。现在宽度 <0 时直接返回 `QSize(1,20)`；列宽基线逐项不变、`error_lines=0`。
+  - `finalizeFrozenModListWidths` 分列计时：Conflicts 列 **133ms**（778 个 mod 的懒冲突检查 `doConflictCheck` 合计）、Version 列 **75ms**（778 行 `QItemDelegate::sizeHint` 文本宽度）、Flags 1ms、Category 1ms、Priority 4ms，合计 214–240ms；这些是首次显示前拿到准确列宽必须做的计算（冲突标志随后也会被标记/问题检查用到），暂未改为首帧后延迟以避免首帧后列宽跳动。
+  - 试过 `ModListView::setUniformRowHeights(true)`（先验证 778 行实际行高全部为 20px）：A/B 实测 `show` 188–199ms（开）vs 189ms（关）、finalize 无变化，因慢点在字体回退而非逐行 delegate，已**回退**以保持原行高语义。
+- 复核：`allowListResize widths` 仍为基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`；`measure_startup.ps1` 四轮 `titleAt` 0.99–1.06s；`MainWindow setup` 469–550ms；`error_lines=0`；`timeout` 诊断仍在 show 后约 0.4s 输出。zip 重打（04:15:52，142.1 MB）：全新解压第二轮 `titleAt` **0.88s**、`error_lines=0`（该次全新解压首轮 13.18s，明显是冷盘/Defender 扫描抖动，此前同类首轮为 2.6–3.2s）。
+- 提交：mo2-mod `6a39e6f`；workspace 报告同步。
