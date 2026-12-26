@@ -1,0 +1,85 @@
+# 阶段 2：重编 MO2 2.5.2 并把 Rust 后端接进去（实测记录）
+
+> 目标：「重编 MO2 并接入 Rust 后端」「开发成一个真实可用的应用，并且速度要更快」。
+> 本节记录本阶段的构建结果、正确性证据与性能数字（更新至 2026-12-26 晚）。
+
+## 做成了什么
+
+1. **在本机从头重建了 MO2 2.5.2**（源码来自工作区 `modorganizer-2.5.2`，改动副本在 `mo2-mod\`，工作区当前提交 `040345b`，本轮验证过的改动已同步到工作区，见下方 git status）：
+   - Qt 6.7.1（aqt/阿里云镜像装到 `E:\Modding\_deps\qt-6.7.1`，含 WebEngine/WebSockets/Positioning/WebChannel/SerialPort/ImageFormats）
+   - 用官方 `mob v2.5.2`（自己用 Ninja 编的）拉第三方 prebuilt（boost 1.85 / openssl 3.3 / python 3.12.3 / PyQt6 6.7.1 / sip 6.8.6 / lz4 / libloot / libbsarch / 7z 24.05 / zlib / gtest / spdlog / fmt / DirectXTex / explorer++ 等）
+   - 依赖仓库（cmake_common、uibase、githubpp、bsatk、esptk、archive、lootcli、game_gamebryo、usvfs）全部钉到 **2024-08-05 之前**的 master 提交（对应 MO2 2.5.2 发布期，避免用 2026 master 的新 cmake 体系不兼容）
+   - 用 CMake 4.5 的 **Visual Studio 18 2026** 生成器 + MSBuild（VS18 Insiders，平台工具集 v145）逐个 `cmake --build --target INSTALL`（mob 自己硬编码找 `.sln`，而 CMake 4.5+VS18 生成 `.slnx`，所以用 `dep_build.ps1` 统一驱动）
+   - 额外补丁：7z nmake 需 `CL=/wd4865`；usvfs 的 `src/shared/formatters.h` 指针 formatter 与 MSVC 14.52 STL 新增的字符指针 formatter 冲突，加了 `char*/const char*/wchar_t*` 排除约束。
+   - 构建产物：`E:\Modding\projects\mo2-rust-rebuild\mo2\install\bin\` —— 完整可运行的便携版 MO2 2.5.2：`ModOrganizer.exe`（含 Rust 后端集成）、`uibase.dll`、`helper.exe`、`nxmhandler.exe`、`usvfs_x64/x86.dll`、`usvfs_proxy_*`、Qt6 全家桶（`dlls\` + `platforms\` + `styles\`）、`plugins\game_skyrimse.dll`、`plugins\plugin_python\`、`loot\lootcli.exe`、`mo2core.dll`（Rust）。
+
+2. **Rust 后端集成（改动均在 `mo2-mod` 副本里）**：
+   - `directoryrefresher.cpp`：`refresh()` 优先走 `refreshLooseFilesWithRust()`；`mo2core.dll` 位于 exe 同目录则自动加载（`LoadLibraryW` + `mo2core_scan_manifest_binary` / `mo2core_free_buffer` / `mo2core_version`）；环境变量 `MO2_RUST_REFRESHER=0` 可强制回退到原版 C++ 走法（同一份 exe 内 A/B 切换）。失败自动回退并记日志 `rust refresher: ...`。
+   - 流程：C++ 用 active mods（含 Overwrite、排除 stealFiles 的未托管 mod）拼 manifest（`priority\tname\tpath`，junction 路径用 `GetFinalPathNameByHandleW` 解析成真实目录并静态缓存）→ 调 Rust 二进制接口拿到展示路径 + origin 索引表 → C++ 多线程建 `DirectoryEntry` 树（按父目录 FNV 哈希分片，同目录独占一个 worker；`m_FilesLookup` 用指向 `m_Files` 节点的 `wstring_view`；`createFileConcurrent` 写预分配 FileRegister 槽；延迟批量注册到 `FilesOrigin`；树建完后用位图递归 OR 重建每目录 `m_Origins`）→ 按原版逻辑处理 stealFiles 与 BSA（archiveParsing，bsatk）→ 对 BSA/steal 触碰过的条目定向 `sortOrigins()` → `m_lastFileCount` / 信号照旧。
+   - 新增 C ABI：`mo2core_scan_manifest_binary(manifest, threads, &len)`（header+table+pool+blob 的紧凑二进制树，无文本格式化、无 M 冲突行）、`mo2core_free_buffer`；文本 ABI（`scan_manifest_text/file`）保留给 CLI/对照。
+   - Rust 引擎优化：`NtQueryDirectoryFile` 批量遍历器（相对句柄递归，buffer 按 worker 复用）、分区并行 merge（8 分片、8 字节块混合哈希）、目录显示名首源快路径、ASCII 快路径小写、二进制序列化直接写预分配缓冲、merge 结果并行释放、worker 与刷新线程 `THREAD_PRIORITY_ABOVE_NORMAL`、线程 `max(refresh_thread_count, hw*4/3 上限 16)`。
+
+3. **测试实例**（在 `install\bin` 内，便携模式）：
+   - `profiles\V3test\`：复制 V3 的 `modlist.txt / loadorder.txt / plugins.txt`
+   - `mods\`：769 个 junction 只读指向 `E:\Maiden Journey V3\mods\*`；`overwrite` junction 指向 V3 overwrite
+   - `ModOrganizer.ini`：`gameName=Skyrim Special Edition`、`gamePath=E:\SteamLibrary\steamapps\common\Skyrim Special Edition`、`selected_profile=V3test`、`archive_parsing_experimental=true`、`log_level=0`
+   - 直接运行 `E:\Modding\projects\mo2-rust-rebuild\mo2\install\bin\ModOrganizer.exe` 即可；默认走 Rust（`mo2core.dll` 在位），`set MO2_RUST_REFRESHER=0` 走 C++ 原版。
+
+## 正确性证据（真实 MO2 进程内）
+
+- 全量模块级对照（harness，V3 数据 517 mods + Overwrite）：`bench\compare.py` 对 NT 遍历器 + 并行 merge 后的 Rust 输出与 C++ 基线 **IDENTICAL**（185,405 文件 / 518 mods，F/M/S 全同）。
+- 真实 MO2 内（最新构建）：`DirectoryEntry::dump()` 导出两种模式的树（`MO2_REFRESH_DUMP` 环境变量触发）：
+  `dump_rust_new3.txt` / `dump_cpp_new.txt` 各 185,408 行、**大小写无关差异 = 0 / 0**（文件集合与各文件主源全部相同）。
+  仅大小写不同的行来自 C++ 原版多线程建树时谁先创建目录的竞态（确定性 Rust 输出按 manifest 优先级顺序定显示名）。
+- 修复记录：本轮发现 Rust 路径原来缺少原版在 BSA/steal 之后的最终 `sortOrigins()`，导致 13 个同时有 loose 与 BSA 来源的文件主来源被 BSA 覆盖（dump 少 13 行）。现已通过 `FileEntry::m_SortPending` 标记 + `FileRegister::sortMarkedOrigins()` 只对需归一化的条目排序（保留性能且语义与原版一致），dump 恢复完全一致。
+- 文件计数 185,408（Rust） vs 185,410（C++）：C++ `cleanStructure` 先建后删根 `meta.ini/readme.txt` 在 FileRegister 留 2 个空槽，Rust 在扫描阶段就 clean；Rust 总计 `refresher saw 240,956`（185,408 loose + 55,548 BSA） vs C++ 240,958，语义一致。
+- 单测 `cargo test --release` 4/4 通过（含冲突状态、显示大小写、cleanStructure、manifest 解析）。
+
+## 性能（最新实测，2026-12-26 晚）
+
+**真实 MO2 进程内 `DirectoryRefresher::refresh()`**（同一 exe，`MO2_RUST_REFRESHER=0/1` 交替；空闲态第 2 次刷新由 `MO2_REFRESH_TEST_MS=3500` 触发）
+
+4 轮交替（`final_0_*.log` / `final_1_*.log`）：
+
+| 模式 | 第 1 次（启动后）刷新 | 第 2 次（空闲态）刷新 |
+|---|---|---|
+| C++ 原版 | 646 / 633 / 627 / 522 ms，中位 **630 ms** | 343 / 349 / 322 / 355 ms，中位 **346 ms** |
+| Rust 后端 | 361 / 357 / 340 / 331 ms，中位 **348.5 ms** | 294 / 313 / 311 / 335 ms，中位 **312 ms** |
+
+- **空闲态刷新 Rust 快约 34 ms（约 10%）**；此前 3 轮（C++ 中位 339 ms，Rust 中位 317 ms）结论一致，Rust 稳定快 8–10%。
+- **启动后首轮刷新 Rust 中位 348.5 ms vs C++ 630 ms（快约 45%）**；本机交替测试中每一轮都是 Rust 首轮更快。
+- 最新 Rust 空闲刷新分解（约 290–310 ms）：
+  - scan / Rust 引擎 ~130–145 ms（walk ~74 + merge 串行 20 + merge 并行 16 + 序列化 9 + 中间结构并行释放 13–15 + sort/clean ~5）
+  - tree / C++ 建树 ~90–95 ms（按父目录哈希 16 分片并发插入 ~74 + 位图重建目录来源与批量注册 ~20）
+  - steal + BSA（bsatk，最多 16 线程）+ 定向 `sortOrigins` ~62–66 ms
+- 独立引擎基准（`bench\run_bench.py`，本机当时负载 ~87%，V3 全量）：C++ t10 中位 547.9 ms → Rust t10 中位 282.7 ms（**1.94×**）；t8 2.51×；t1 3.46×。
+
+**本轮优化过程（同一 exe，空闲态第 2 次刷新，本机高负载波动下）**
+
+| 版本 | C++ 中位 | Rust 中位 | 说明 |
+|---|---|---|---|
+| 初版接入（文本 ABI，junction 路径） | 802 | 1704 | — |
+| + 二进制 ABI + 树优化 + 解析真实路径 | 731 | 914 | — |
+| + NT 遍历器 + 并行 merge | 726 | 737 | — |
+| + 指针化/无锁/批量注册 + 16 线程 | 734 | 862 | — |
+| 本轮起点（缓存 + trace 后） | ~366 | ~629 | 树构建仍串行、`mod/` 顶层目录单分片堵点 |
+| **本轮最终（父目录分片 + 无锁建树 + 位图来源 + 并行释放 + 直接序列化）** | **346** | **312** | **Rust 快约 10%；首轮刷新快约 45%** |
+
+**主要加速点**
+1. 树构建按父目录 FNV 哈希分片（原按顶层目录分片，`mod/` 一个顶层目录占全部文件的 39%），同目录独占一个 worker 无锁竞争，16 分片（lines 152 → 74 ms）。
+2. 主线程一次分发记录索引；`addFileFromRust` 跳过重复查找直接 `createFileConcurrent` 写入预分配槽。
+3. Rust 二进制序列化直接写预分配缓冲区（去掉逐 u32 `extend` 与中间 table/pool/blob 拷贝，19 → 9 ms）。
+4. 并行释放 merge 结果（185k 节点释放 41 → 13–15 ms）。
+5. merge 分片哈希改 8 字节块混合（串行段 36 → 20 ms）、目录显示名快路径、目录来源位图递归 OR 重建并 `emplace_hint` 升序插入、`FilesOrigin::addFiles` 排序后 hint 插入。
+6. BSA/steal 后定向 `sortOrigins()`（仅标记过的条目），修复 loose+BSA 重叠主来源语义。
+
+## 尚未完成 / 下一步
+
+- **端到端“更快”已达成（空闲刷新 +10%，首轮刷新 +45%）**；若还想扩大优势可继续做：① BSA 解析（~62 ms）与 Rust scan 重叠；② 清理 Rust merge 串行段剩余 ~20 ms；③ 二次启动的树缓存（需严格失效策略）；④ 把 C++ 建树 lines ~74 ms 进一步降（减少每文件 wstring/节点分配）。
+- 未构建的插件：`basic_games`、各 `installer_*`、`preview_*`、`diagnose_basic`、`check_fnis`、`tool_*` 等（当前实例启动/刷新不需要；若要用 V3 的 RootBuilder/mo2_mcp 等 Python 插件，`plugin_python` 已构建到位）。
+- 未改 V3 / V4 原实例（只读 junction 指向 V3；勿在 V3 正在运行时覆盖其文件）。V3 实例（`E:\Maiden Journey V3`）只在启动切模式对比时用到只读 mods 数据，未写入。
+- 构建脚本与中间物全在 `E:\Modding\projects\mo2-rust-rebuild\`（`override.ini`、`dep_build.ps1`、`run_mo2_test.ps1`、`run_idle_refresh.ps1`、`idle_ab.ps1`、`final_*.log`、`trace_*.txt`、`dump_*.txt` 等，可复用/可回查）。
+- 本轮验证过的源码改动已从构建副本同步到 `mo2-mod\src\*`（`git status` 显示 9 个修改文件，尚未提交 commit）。
+- 重新构建命令：
+  - MO2：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\Modding\projects\mo2-rust-rebuild\dep_build.ps1 -Dep modorganizer`
+  - Rust：`cargo build --manifest-path "C:\Users\yaojunneng\Desktop\RUST MO2\rust-mo2\Cargo.toml" --release`，再把 `rust-mo2\target\release\mo2core.dll` 复制到 `install\bin\mo2core.dll`

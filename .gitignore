@@ -1,0 +1,17 @@
+# large / reference / nested repositories
+mo2-mod/
+rust-mo2/
+modorganizer-2.5.2/
+baseline-cpp/
+bench/
+_scratch/
+rust-anything-*/
+*.zip
+*.log
+*.7z
+*.exe
+*.dll
+*.pdb
+
+# allow scripts and docs
+!scripts/**
