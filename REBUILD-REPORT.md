@@ -83,3 +83,37 @@
 - 重新构建命令：
   - MO2：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\Modding\projects\mo2-rust-rebuild\dep_build.ps1 -Dep modorganizer`
   - Rust：`cargo build --manifest-path "C:\Users\yaojunneng\Desktop\RUST MO2\rust-mo2\Cargo.toml" --release`，再把 `rust-mo2\target\release\mo2core.dll` 复制到 `install\bin\mo2core.dll`
+
+## 阶段 3：启动速度优化（2026-12-27 凌晨）
+
+目标更新为：继续优化 Rust 重写版 MO2 —— 启动速度、使用体验、虚拟文件系统、游戏启动速度，终极目标替代原版 MO2。
+
+**改造前启动分解（同一测试实例 V3test，`MOApplication` 计时链）**
+- 进程启动 → 主窗口 setup 完成约 **4.1 s**
+  - `updateFromDisc` 约 0.39 s（778 个 mod 顺序 create，预取 27 ms）
+  - `MOSplash` 构造 1.32 s：其中 `QSplashScreen::show()` **1.02 s**（最小 Qt 探针证明固定 ~1 s），`getSplashPath` 里 QImage 校验 ~0.30 s
+  - `MainWindow` 构造 + show 约 2.1 s：其中 `registerAsNXMHandler` 同步拉起 nxmhandler.exe **391 ms**、`DownloadsTab` 构造里 `refreshList()` → `processEvents()` 约 **550 ms**、主窗口 show polish 约 0.8 s
+- 空闲刷新 Rust 312 ms，内存工作集比 C++ 模式低约 110 MB（395 vs 510 MB）。
+
+**本轮改动**
+1. **启动图**：用带 `WA_TranslucentBackground` 的 `QLabel`（`Qt::SplashScreen` flags）替代 `QSplashScreen`。半透明效果保留（探针验证 QLabel+半透明 show 7 ms，`splash.png` alpha=1），`show()` 1020 → 15–25 ms；`getSplashPath` 不再用 QImage 预校验（只查存在），单次 QPixmap 解码。
+2. **nxm 注册异步**：`NexusSettings::registerAsNXMHandler(false)`（启动路径）改用 `QProcess::startDetached` 后台执行，不再阻塞 UI；force 路径仍保留同步与错误对话框。391 → 4 ms。
+3. **初始刷新错峰**：`refreshDirectoryStructure` 在 UI 尚未创建时（启动）先挂起，`MOApplication::run()` 在 splash 显示后调用 `startDeferredRefresh()` 再启动 `DirectoryRefresher::refresh`；避免 16 个 Rust worker 在 splash 解码/主窗口构建时抢堆（此前 splash pixmap 从 30 ms 被拖到 ~350 ms）。
+4. **worker 优先级分级**：新增 ABI `mo2core_set_worker_priority(int)`；启动期（`m_Core.userInterface()==nullptr`）Rust workers 用 BELOW_NORMAL(-1)，空闲/用户刷新用 ABOVE_NORMAL(1)；刷新线程自身也只在使用中提优先级。
+5. **延后下载列表刷新**：`DownloadsTab` 构造里的 `refreshList()` 改为 `QTimer::singleShot(0)` 在事件循环启动后执行，不再把 `processEvents()` 的 ~550 ms 算进 MainWindow 构造。
+6. 加了 debug 级启动分段日志（默认 info 级别不输出）：`splash timing`、`MainWindow ctor ...`、`showEvent ...`、`window show timing`、`updateFromDisc parts`、`refreshList timing`。
+
+**优化后实测（2 轮交替）**
+- 主窗口标题出现（PowerShell 100ms 轮询）：Rust **2.70 / 2.85 s**，C++ **2.58 / 2.71 s**（C++ 路径同样受益于上述非刷新优化）；改造前约 4.1 s → **约 -1.4 s（-34%）**。
+- 空闲刷新：Rust 329 ms（机器波动 312–330），保持此前 +10% 水平。
+- 仍在的启动大块：`updateFromDisc` create ~360 ms、MainWindow show polish ~0.8 s、MainWindow ctor UI ~0.35 s、splash 解码 ~0.2 s。
+
+**版本管理**
+- `C:\Users\yaojunneng\Desktop\RUST MO2` 已建 workspace 仓库（文档/脚本）；`rust-mo2` 已建独立仓库；`mo2-mod` 提交 `6c419dc`（启动优化）、`d5b88e2`（刷新优化）、tag `rust-backend-v1`。
+- 便携包 `MO2-2.5.2-Rust-Portable.zip` 已用本轮新 exe/dll 重打（见 workspace 根目录）。
+
+**下一步**
+- 继续启动：并行化 `ModInfo::updateFromDisc` 的 778 个 mod 元数据读取；压缩 MainWindow show polish / UI 构建。
+- 虚拟文件系统 / 游戏启动速度：分析 USVFS 映射构建与游戏进程启动耗时，尽量减薄 overlay 映射数量、优化启动参数与日志级别。
+- 使用体验：补齐缺失插件（installer/preview/basic_games 等）与更广的正确性回归。
+
