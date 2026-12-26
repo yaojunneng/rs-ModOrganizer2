@@ -384,3 +384,21 @@
 - 其他本轮调查（未改代码）：`installer_fomod_csharp.dll` 依赖 `mscoree.dll`（加载 26ms 来自 CLR 初始化，延迟加载会改变安装器注册顺序，未动）；`mobase.cpp` 只移顶层 `PyQt6.QtGui/QtWidgets` 导入后插件加载仍 117–128ms 无收益（已回退）；最小 Qt 探针对中文项首次 `QStyledItemDelegate::sizeHint` 仅 10ms（MO2 里 ~205ms 的首次布局成本未在探针复现，保留现状）。
 - zip 重打（06:14:22，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.10s（首次冷启动）/ **0.77s**。
 - 提交：mo2-mod `ee261c7`；workspace 报告同步。
+
+### 阶段 6 更新 18：后台字体数据库预热（2026-12-27 凌晨）
+
+- `MainWindow first paint` 前最大的单块 `show ~230ms` 之前被归因为“首次中文文本排版/字体回退初始化”；本轮加了一个临时主线程采样分析器（`MO2_STACKPROF`：1ms 周期 `SuspendThread` + `GetThreadContext` + `StackWalk64`，已移除）拿到完整调用栈，定位真正热点：
+  - `QTreeView::doItemsLayout` → `indexRowSizeHint` 首次文本测量 → `QFontDatabasePrivate::findFont` 在未精确匹配（`score > 0`）时调用 `QWindowsFontDatabase::populateFamilyAliases()` → 对系统全部 155 个字体族逐一 `EnumFontFamiliesEx` → `storeFont/addFontToDatabase` → `qt_getCanonicalFontNames(LOGFONT)` → `GetFontData`（`NtGdiGetFontData`），约 180ms（一次 show 的 119 个采样点里 77 个落在该 syscall）。
+  - 无效尝试：`QAccessible::setActive(false)` 关无障碍更新（无效）；只在后台调 `QFontDatabase::families()`（只跑族名注册 `populateFontDatabase`，日志 `155 families` 后 show 仍 234ms，因为昂贵的是第二阶段 family/aliases 枚举）。
+  - 排查确认：proxy `index/flags/data/rowCount` 合计 <2ms、header `doItemsLayout` 0ms、`QAbstractItemView::doItemsLayout` 内层 updateGeometries 0ms，均非瓶颈。
+- 改动（mo2-mod `5ccb24e`，`moapplication.h/.cpp` 共 +34 行）：
+  - `MOApplication::setup()` 读完设置后起后台线程 `std::thread m_fontWarm`：构造 `QFontInfo(QFont("__mo2_font_warm__"))` 并访问 `.family()/.exactMatch()`（QFontInfo 惰性解析，必须访问属性才触发）走完整字体库+别名填充（`findFont → populateFamilyAliases`），Qt 用 `fontDatabaseMutex` 保护；主线程之后首次字体查询直接命中缓存。
+  - 与插件加载（~115ms）/`OrganizerCore setup`（~90ms）并行；析构函数 join 线程；保留 `MO2_NO_FONTWARM` 环境变量用于 A/B 对比。
+- 实测（V3test 热缓存，多轮）：
+  - `window show timing: show` **230–245ms → 41–65ms**（多数 53–65ms）；`doItemsLayout` **205–220ms → 3.3ms**；`MainWindow setup` **411–430ms → 213–234ms**；`MainWindow first paint` 距 show 结束 ~20–30ms。
+  - `measure_startup.ps1` 三轮：RUST `titleAt` **0.68–0.90s**（多数 0.68–0.71s；本轮前 0.85–1.03s；首轮重建后冷启动 1.34s），C++ 刷新路径同享该优化 0.66–0.79s。
+  - 截图核对：中文 mod 列表、冲突/标志图标、插件列表、日志渲染正常（字体缓存由后台线程预热后主线程复用，无乱码/缺字）。
+  - `allowListResize widths`：`modList=[263,120,80,0,64,0,0,159,0,53,0]` 不变；`espList` Name 列（Stretch）因 show 缩短、首帧先于 `onDirectoryRefreshed`，width 305→322（+17px，右侧插件名 Stretch 列略宽，属刷新完成时序差，内容/交互不变，之后插件/冲突图标照常刷新，截图确认）。
+  - `error_lines=0`（仅 +1s 的 GitHub 更新检查被拒，属预期内网络错误）。`measure_mem.ps1`：Rust 模式工作集 **361.2 MB**（本轮前 359.4–359.5 MB，+1–2 MB 噪声/新增 fallback engine 缓存），C++ 模式 469–470 MB（前 466.7–467.4 MB）；最终字体库与原路径一致，无额外常驻大块。
+- zip 重打（06:49:04，142.1 MB，149,027,167 B）：`test_zip23` 全新解压两轮 `bad_lines=0`，`titleAt` 1.98s（首次冷启动）/ **0.54s**（热；本轮前 0.75–0.77s）。
+- 提交：mo2-mod `5ccb24e`；workspace 报告同步。临时诊断代码（VIEWPROF/STACKPROF/proxy 计数）已全部清理，构建源码与仓库差异仅剩上述字体预热改动。
