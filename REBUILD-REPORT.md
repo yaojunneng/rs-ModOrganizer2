@@ -188,3 +188,16 @@
 - **实测**：同 `run whoami/vfstest` CLI 探针（V3test，518 目录 + 188k 文件）VFS 映射 **1230ms → 864–867ms**（对比初版 2702ms 快 **3.1×**，-1835ms，-68%）；探针总耗时 3.8s → 3.55s（vfstest 3.23s）。
 - **正确性复验**：`vfstest.exe` 虚拟路径仍返回 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，与 mod 源文件一致。
 - 提交：usvfs 仓库最新提交（batch API）、mo2-mod（usvfsconnector 接入）、workspace 报告与 `patches/usvfs/`（含 inc/usvfs.h）。便携 zip 已重打。
+
+## 阶段 5：官方插件补齐（2026-12-27 凌晨）
+
+为推进“替代原版 MO2”，补齐日常使用所需的官方插件（此前仅 game_skyrimse + plugin_python）：
+- 通过镜像 `https://gh-proxy.com/https://github.com/...` 克隆并按 2024-08-05 前提交钉定（避免 2026 master 与旧 cmake_common 不兼容；后续克隆已禁用 git 凭证助手防止弹登录框）：
+  - installer_fomod `fc263f2`、installer_quick `ff7e4cb`、installer_manual `52d8179`、installer_wizard `e510e1c`（Python 包）、installer_bain `d544205`、installer_bundle `eeef584`
+  - preview_base `f6c7a51`、preview_bsa `567d8ac`、bsa_packer `f78080d`（repo modorganizer-bsapacker）、bsa_extractor `8acaabb`
+  - check_fnis `e68b6b7`、diagnose_basic `7fc98c5`
+- 全部用 `dep_build.ps1 -Dep <name>`（VS18 v145）编译安装到 `install\bin\plugins\`；`installer_omod` 因缺 .NET OMODFramework/RtfPipe 依赖构建失败，暂未纳入；`inibakery/inieditor` 未找到对应仓库暂缺。
+- 运行时依赖修复：`bsa_packer.dll` 导入 `Qt6Concurrent.dll`（此前 `dlls\` 未安装），已从 Qt 6.7.1 补齐到 `install\bin\dlls\Qt6Concurrent.dll`；`LIBBSARCH.dll` 已有。
+- 验证：启动日志全部 14 个插件加载成功（BSA Extractor/Packer、FNIS Checker、Basic diagnosis、Skyrim SE、BAIN/Bundle/Fomod/Manual/Simple/BAIN Wizard installers、Python Proxy、Preview Base/Bsa），无 failed to load plugin；首次运行安装 wizard Python 包需 ~1.4s（生成 __pycache__），二次启动插件加载 209ms。
+- 另外尝试了 VFS 文件节点并行插入（按父目录哈希分片），实测因共享内存分配器竞争反而变慢（1339ms vs 865ms），已回退，保留 865ms 版本；并行枚举 + 串行插入仍是当前最优 VFS 方案。
+- 便携 zip 已重打，包含全部新插件、`Qt6Concurrent.dll` 与最新 `usvfs_x64.dll`。
