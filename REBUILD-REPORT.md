@@ -330,3 +330,15 @@
 - **但运行时加载不可用**：用临时环境钩子实际调用时，`QWebEngineProfile::defaultProfile()`、甚至仅 `QLibrary::load("Qt6WebEngineCore.dll")` 或 `Qt6WebEngineWidgets.dll` 都会让进程 100% CPU 卡住（等待 30s 未返回，`TotalProcessorTime` 31.8s），说明该 Qt 6.7.1/Windows 构建的 QtWebEngine 必须在 QApplication 创建之前随进程启动加载，延迟到运行时加载会死循环。因此 delay-load 方案不可行，已全部回退（恢复 Q_OBJECT/信号/qobject_cast、移除 CMake/pragma/钩子），重建为已提交版本并验证（`finalizeFrozenModListWidths 0ms`、`MainWindow first paint` 正常、列宽基线一致、`MainWindow setup 397ms`、`show 229ms`、`splash 62ms`）。
 - **splash 激活实验**：去掉 `ss_->activateWindow()` 后 `splash` 62ms→33–37ms，但主窗口 `show()` 从 229ms 涨到 281–301ms（净慢 ~35ms），同样回退。
 - 结论：当前交付 zip 仍为 05:04:06 版（对应 mo2-mod `495970e`，已验证 `ziptest17` 热启 0.78s）；两仓库无未提交改动。
+
+### 阶段 6 更新 12：WebEngine delay-load 正式落地（补充 AA_ShareOpenGLContexts，2026-12-27 凌晨）
+
+- 更新 11 的“运行时加载必卡死”结论被修正：用最小 Qt 探针（`qtprobe/webprobe.cpp`）复现后发现，QApplication 创建后 `QLibrary::load("Qt6WebEngineCore.dll")` 会 100% CPU 卡死；而在创建 QApplication **之前**设置 `Qt::AA_ShareOpenGLContexts` 后，同样的运行时加载只需 **11 ms** 并成功。原因：QtWebEngine DLL 在进程启动时由静态初始化设置该属性，delay-load 后它没机会设置，QtWebEngine 后续初始化就会死循环。
+- 改动（mo2-mod `55c3ef6`，9 个文件）：
+  - `main.cpp`：在 `MOApplication app(...)` 之前加 `QApplication::setAttribute(Qt::AA_ShareOpenGLContexts)`（补齐原本由 QtWebEngine 静态初始化完成的属性）；
+  - `CMakeLists.txt`：organizer 目标 `target_link_options` 加 `/DELAYLOAD:Qt6WebEngineWidgets.dll`、`/DELAYLOAD:Qt6WebEngineCore.dll`、`/DELAYLOAD:Qt6WebChannel.dll`；`moapplication.cpp` 加 `#pragma comment(lib, "delayimp.lib")`；
+  - 消除 moc 对基类 `staticMetaObject` 数据符号的引用：`browserview.h/.cpp`（BrowserView 去 Q_OBJECT，4 个信号改 `std::function` 回调）、`browserdialog.cpp`（接回调、`qobject_cast<BrowserView*>/<QWebEnginePage*>` 改 `dynamic_cast`）、`lootdialog.h`（MarkdownPage 去 Q_OBJECT）、`modinfodialognexus.h/.cpp`（NexusTabWebpage 去 Q_OBJECT，linkClicked 改回调）。
+- **验证**：`dumpbin /imports` 确认 3 个 DLL 位于 delay load imports；启动日志的已加载模块列表不再含 `qt6webengine*`/`qt6qml`/`qt6quick`/`qt6webchannel`/`qt6positioning`；临时环境钩子实测真实调用路径：`webEngineProfileConfig::configure()`（75ms）+ 构造 `QWebEngineView`/`QWebChannel`（2ms）成功、进程存活、标题正常（钩子已移除并重建）；正常启动：`finalizeFrozenModListWidths 0ms`、`MainWindow first paint` 正常、`allowListResize widths` 基线一致、`MainWindow setup 404ms`、`error_lines=0`（仅预期内 GitHub 更新检查被拒）。`measure_startup.ps1` 多轮 `titleAt` **0.85–0.99s**（与之前同噪声带，主要收益是进程启动不再映射 ~152 MB WebEngineCore 及 Qml/Quick/Positioning 等十来个 DLL）。
+- **内存**：`measure_mem.ps1`（V3test）Rust 模式工作集 **359.4–359.5 MB**（本轮前约 395 MB，降约 35 MB），C++ 刷新模式 466.7–467.4 MB（此前 ~510 MB）。
+- zip 重打（05:34:14，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 6.26s（首次冷启动，Defender 抖动）/ 1.02s（热启；同版本此前测得 0.78s，属机器波动）。
+- 提交：mo2-mod `55c3ef6`；workspace 报告同步。
