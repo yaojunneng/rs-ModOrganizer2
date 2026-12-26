@@ -219,3 +219,13 @@
 - 优化 `ModInfoRegular::archives(true)`：用 Win32 `FindFirstFileW("*.bsa"/"*.ba2")` 通配符查询（内核侧过滤）替代 `QDir::entryList` 全目录扫描，收集后按大小写不敏感排序保持原顺序；同探针实测 110→50ms。
 - 真实 MO2 探针：`updateFromDisc` create 326→267–276ms，`ModInfo::updateFromDisc()` 356→296–312ms；GUI 启动其他阶段无回归。
 - 提交：mo2-mod 最新提交（modinforegular.cpp），workspace 报告同步；zip 重打。
+
+## 阶段 6：并行预读 ModInfo 元数据（2026-12-27 凌晨）
+
+- `ModInfo::updateFromDisc` 的 create 270ms 中，`readMeta`（QSettings 解析 meta.ini）、`archives()` 目录扫描、`birthTime` 都是逐 mod 串行的阻塞 I/O/解析。
+- 改动（mo2-mod 最新提交）：
+  - `modinforegular.h/.cpp` 新增 `ModInfoPreRead` 快照与静态 `ModInfoRegular::preReadMeta(modPath, defaultGameName, archiveParsing)`：在 worker 线程中用**完全相同的 QSettings 调用序列**读出全部字段（comments/notes/gameName/nexus/URL/endorsed/tracked/categories/installedFiles/Plugins 设置）+ `QFileInfo.birthTime()` + `FindFirstFileW` 的 *.bsa/*.ba2 扫描；不碰 CategoryFactory 等共享状态。
+  - 新增构造函数 `ModInfoRegular(path, core, const ModInfoPreRead&)` 在主线程应用快照（categories 过滤、endorsed 枚举、URL 逻辑、installedFileIDs、pluginSettings 等原逻辑不变）；原构造函数委派到它。
+  - `modinfo.h/.cpp`：`ModInfo::updateFromDisc` 先收集 778 个 mod 目录，用 `refreshThreadCount` 个线程并行调用 `preReadMeta` 填充 `std::vector<ModInfoPreRead>`，再按原顺序在主线程 `createFrom(dir, core, &pre[i])`。
+- **实测**：`updateFromDisc parts: create` 267ms → **104–113ms**；`ModInfo::updateFromDisc()` 296–312ms → **136–147ms**（≈省 150–200ms）；主窗口 setup 2.27–2.54s（两次），Rust 刷新 185,408 文件 ~340–370ms 正常，无错误日志。
+- zip 已重打包含最新 exe。
