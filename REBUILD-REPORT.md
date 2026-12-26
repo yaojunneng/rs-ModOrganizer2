@@ -425,3 +425,13 @@
 - 验证：`MOApplication`/organizer 重编 DEP_OK；`run_vfstest.ps1` 走完整真实 `beforeRun → updateMapping → usvfsCreateProcessHooked` 链路：`MO2_EXIT=0 elapsed=3.05s`，虚拟文件读取 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31` 与 mod 源文件一致，`VFS mappings updated, linked 518 dirs and 5 files in 835ms`。
 - zip 重打（07:13:37，142.1 MB，149,027,375 B）：`test_zip25` 全新解压两轮 `bad_lines=0`，`titleAt` 1.92s（首次冷启动）/ **0.53s**（热）。
 - 提交：mo2-mod `d7edc70`；workspace 报告同步。
+
+### 阶段 6 更新 21：下载列表刷新延后到窗口稳定后（2026-12-27 清晨）
+
+- **启动期刷新线程数试验（无收益，已回退）**：当前 6 核/12 线程 CPU 上 Rust  refresher 启动期用 16 线程（`min(hw*4/3,16)`），尝试在 `!uiReady` 时降到 12/8 线程（环境门控 `MO2_STARTUP_THREADS`，各 2 轮）：`MainWindow setup` 198–247ms（默认）/ 203–229ms（12）/ 209–215ms（8）无稳定收益，且 `DirectoryRefresher::refresh()` 从 355–366ms 拉长到 374–402ms / 408–411ms、刷新完成距首帧更晚（+105ms → +167ms）；已回退，保持 16 线程 + 启动期 BELOW_NORMAL 优先级。
+- 细分发现：`DownloadsTab::update()` 启动时用 `QTimer::singleShot(0)` 调 `DownloadManager::refreshList()`，其收尾 `endDisableDirWatcher()` 的 `processEvents()` 恰好与首帧绘制在同一轮事件循环，使 `DownloadManager::refreshList()` 计时 50–52ms，首帧距 `show` 结束 22–32ms；下载页启动时是隐藏页。
+- 改动（mo2-mod `43ce63d`，`downloadstab.h/.cpp` + `mainwindow.cpp`，+23/-5 行）：
+  - 启动刷新由 0ms 延后到 **+600ms**，并新增 `DownloadsTab::refreshIfNeeded()`（带 `m_ListLoaded` 一次性标记，避免重复刷新）；若用户在延时前切到 Downloads 标签页，`MainWindow::on_tabWidget_currentChanged` 立即调用 `refreshIfNeeded()`；手动刷新按钮 `refresh()` 仍强制刷新。
+  - 实测：`MainWindow first paint` 距 `show` 结束变为 **18–21ms**（两轮）；`DownloadManager::refreshList()` 在 +0.5–0.6s 变为 **0ms**（`ext 0.2 ms, meta 0.2 ms, walk 0.3 ms`）；`deferred column widths computed` 96–105ms；`error_lines=0`。
+- zip 重打（07:21:16，142.1 MB，149,027,711 B）：`test_zip26` 全新解压两轮 `bad_lines=0`，首次冷启动 `titleAt` 4.45s（Defender 扫描新 exe 抖动），直接复测热启动三轮 **0.51 / 0.53 / 0.55s**。
+- 提交：mo2-mod `43ce63d`；workspace 报告同步。
