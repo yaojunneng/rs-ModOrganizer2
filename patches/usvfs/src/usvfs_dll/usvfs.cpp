@@ -35,6 +35,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 // note that there's a mix of boost and std filesystem stuff in this file and
 // that they're not completely compatible
 #include <filesystem>
+#include <chrono>
 
 namespace bfs = boost::filesystem;
 namespace ush = usvfs::shared;
@@ -706,6 +707,84 @@ static usvfs::shared::TreeFlags convertRedirectionFlags(unsigned int flags)
   return result;
 }
 
+static std::string utf16ToUtf8(LPCWSTR s, size_t len)
+{
+  bool ascii = true;
+  for (size_t i = 0; i < len; ++i) {
+    if (s[i] >= 128) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    std::string out(len, '\0');
+    for (size_t i = 0; i < len; ++i) {
+      out[i] = static_cast<char>(s[i]);
+    }
+    return out;
+  }
+  const int n = WideCharToMultiByte(CP_UTF8, 0, s, static_cast<int>(len), nullptr, 0,
+                                    nullptr, nullptr);
+  std::string out(static_cast<size_t>(n), '\0');
+  if (n > 0) {
+    WideCharToMultiByte(CP_UTF8, 0, s, static_cast<int>(len), out.data(), n, nullptr,
+                        nullptr);
+  }
+  return out;
+}
+
+struct FastEnumContext {
+  usvfs::HookContext *ctx = nullptr;
+  const std::string *sourceDirU8Slash = nullptr;
+  const std::string *destDirU8Slash = nullptr;
+  const std::wstring *sourceDir = nullptr;
+  const usvfs::RedirectionTree::NodePtrT *destNode = nullptr;
+  unsigned int flags = 0;
+  const std::vector<std::string> *skipDirectories = nullptr;
+  const std::vector<std::string> *skipFileSuffixes = nullptr;
+  std::string *filePathBuf = nullptr;
+
+  struct ChildDir {
+    std::wstring nameW;
+    std::string nameU8;
+  };
+  std::vector<ChildDir> childDirs;
+};
+
+static void fastEnumEntry(void *rawCtx, LPCWSTR fileName, size_t nameLen,
+                          ULONG attributes)
+{
+  auto &c = *static_cast<FastEnumContext *>(rawCtx);
+  if (nameLen == 1 && fileName[0] == L'.') {
+    return;
+  }
+  if (nameLen == 2 && fileName[0] == L'.' && fileName[1] == L'.') {
+    return;
+  }
+
+  const std::string nameU8 = utf16ToUtf8(fileName, nameLen);
+  if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+    if (fileNameInSkipDirectories(nameU8, *c.skipDirectories)) {
+      return;
+    }
+    c.childDirs.push_back({std::wstring(fileName, nameLen), nameU8});
+  } else {
+    if (fileNameInSkipSuffixes(nameU8, *c.skipFileSuffixes)) {
+      return;
+    }
+    c.filePathBuf->assign(*c.sourceDirU8Slash);
+    c.filePathBuf->append(nameU8);
+    c.ctx->redirectionTable().addChildNode(
+        *c.destNode, nameU8, usvfs::RedirectionDataView{c.filePathBuf->c_str()},
+        static_cast<usvfs::shared::TreeFlags>(0), true);
+    if (shouldAddToInverseTree(nameU8)) {
+      c.ctx->inverseTable().addFile(
+          bfs::path(*c.sourceDir) / nameU8,
+          usvfs::RedirectionDataLocal(*c.destDirU8Slash + nameU8), true);
+    }
+  }
+}
+
 static BOOL linkDirectoryStaticLegacy(LPCWSTR source, LPCWSTR destination, unsigned int flags)
 {
   // original path-based implementation, kept as fallback for unexpected layouts
@@ -814,64 +893,48 @@ static void linkDirectoryChildrenFast(
   const std::wstring sourcePrefix = sourceDir + L"\\";
   const std::wstring destPrefix = destDirW + L"\\";
 
+  std::string filePathBuf;
+  filePathBuf.reserve(sourceDirU8Slash.size() + 64);
+
+  FastEnumContext fctx;
+  fctx.ctx = ctx;
+  fctx.sourceDir = &sourceDir;
+  fctx.sourceDirU8Slash = &sourceDirU8Slash;
+  fctx.destDirU8Slash = &destDirU8Slash;
+  fctx.destNode = &destNode;
+  fctx.flags = flags;
+  fctx.skipDirectories = &skipDirectories;
+  fctx.skipFileSuffixes = &skipFileSuffixes;
+  fctx.filePathBuf = &filePathBuf;
+  fctx.childDirs.reserve(8);
+
   std::wstring findDir = sourceDir;
   if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
     findDir = LR"(\\?\)" + findDir;
   }
+  winapi::ex::wide::quickForEachFile(findDir.c_str(), L"*", &fctx, &fastEnumEntry);
 
-  for (winapi::ex::wide::FileResult file :
-       winapi::ex::wide::quickFindFiles(findDir.c_str(), L"*")) {
-    if (file.attributes & FILE_ATTRIBUTE_DIRECTORY) {
-      if ((file.fileName == L".") || (file.fileName == L"..")) {
-        continue;
-      }
+  for (const auto &child : fctx.childDirs) {
+    const std::wstring childSource = sourcePrefix + child.nameW;
+    const std::wstring childDestW = destPrefix + child.nameW;
+    const std::string childSourceU8Slash = sourceDirU8Slash + child.nameU8 + "\\";
+    const std::string childDestU8Slash = destDirU8Slash + child.nameU8 + "\\";
 
-      const auto nameU8 = ush::string_cast<std::string>(file.fileName.c_str(),
-                                                       ush::CodePage::UTF8);
-      if (fileNameInSkipDirectories(nameU8, skipDirectories)) {
-        continue;
-      }
-
-      const std::wstring childSource = sourcePrefix + file.fileName;
-      const std::wstring childDestW = destPrefix + file.fileName;
-      const std::string childSourceU8Slash = sourceDirU8Slash + nameU8 + "\\";
-      const std::string childDestU8Slash = destDirU8Slash + nameU8 + "\\";
-
-      auto childNode = ctx->redirectionTable().addChildNode(
-          destNode, nameU8, usvfs::RedirectionDataLocal(childSourceU8Slash),
-          static_cast<usvfs::shared::TreeFlags>(
-              usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(flags)),
-          overwriteDirs);
-      if (!childNode) {
-        childNode = destNode.get().get()->node(nameU8);
-      }
-
-      if (childNode) {
-        linkDirectoryChildrenFast(ctx, childSource, childSourceU8Slash, childDestW,
-                                  childDestU8Slash, childNode, flags, overwriteDirs,
-                                  skipDirectories, skipFileSuffixes);
-      }
-    } else {
-      const auto nameU8 = ush::string_cast<std::string>(file.fileName.c_str(),
-                                                       ush::CodePage::UTF8);
-      if (fileNameInSkipSuffixes(nameU8, skipFileSuffixes)) {
-        continue;
-      }
-
-      ctx->redirectionTable().addChildNode(
-          destNode, nameU8,
-          usvfs::RedirectionDataLocal(sourceDirU8Slash + nameU8),
-          static_cast<usvfs::shared::TreeFlags>(0), true);
-
-      if (shouldAddToInverseTree(nameU8)) {
-        ctx->inverseTable().addFile(
-            bfs::path(sourceDir) / nameU8,
-            usvfs::RedirectionDataLocal(destDirU8Slash + nameU8), true);
-      }
+    auto childNode = ctx->redirectionTable().addChildNode(
+        destNode, child.nameU8, usvfs::RedirectionDataLocal(childSourceU8Slash),
+        static_cast<usvfs::shared::TreeFlags>(
+            usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(flags)),
+        overwriteDirs);
+    if (!childNode) {
+      childNode = destNode.get().get()->node(child.nameU8);
+    }
+    if (childNode) {
+      linkDirectoryChildrenFast(ctx, childSource, childSourceU8Slash, childDestW,
+                                childDestU8Slash, childNode, flags, overwriteDirs,
+                                skipDirectories, skipFileSuffixes);
     }
   }
 }
-
 BOOL WINAPI usvfsVirtualLinkDirectoryStatic(LPCWSTR source, LPCWSTR destination, unsigned int flags)
 {
   // TODO change notification not yet implemented

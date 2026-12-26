@@ -244,17 +244,25 @@ public:
     const T &data, TreeFlags flags, bool overwrite = true)
   {
     TreeT *base = parent.get().get();
-    typename TreeT::NodePtrT existing = base->node(name);
-    if (!existing) {
-      VoidAllocatorT alloc = allocator();
-      TreeT *node = createSubNode(alloc, name, flags, data);
-      typename TreeT::NodePtrT newNode = createSubPtr(node);
-      newNode->m_Self = typename TreeT::WeakPtrT(newNode);
-      newNode->m_Parent = parent;
-      base->set(StringT(name.begin(), name.end(), alloc), newNode);
-      return newNode;
-    } else if (overwrite) {
-      existing->m_Data = createData<typename TreeT::DataT, T>(data, allocator());
+    VoidAllocatorT alloc = allocator();
+    StringT key(name.begin(), name.end(), alloc);
+    auto res = base->m_Nodes.emplace(std::move(key), typename TreeT::NodePtrT());
+    if (res.second) {
+      try {
+        TreeT *node = createSubNode(alloc, name, flags, data);
+        typename TreeT::NodePtrT newNode = createSubPtr(node);
+        newNode->m_Self = typename TreeT::WeakPtrT(newNode);
+        newNode->m_Parent = parent;
+        res.first->second = newNode;
+        return newNode;
+      } catch (...) {
+        base->m_Nodes.erase(res.first);
+        throw;
+      }
+    }
+    if (overwrite) {
+      auto &existing = res.first->second;
+      existing->m_Data = createData<typename TreeT::DataT, T>(data, alloc);
       existing->m_Flags = static_cast<usvfs::shared::TreeFlags>(flags);
       return existing;
     }

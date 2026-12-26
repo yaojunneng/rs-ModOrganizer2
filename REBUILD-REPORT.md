@@ -143,3 +143,18 @@
   - `usvfs.cpp`：重写递归静态目录链接，用 `addChildNode` 避免每文件从根遍历；仅顶层做 `assertPathExists`，`updateParameters` 只调一次；遇 `bad_alloc` 先 `grow()` 后重试本目录（最多 8 次），异常布局回退原 legacy 实现。
 - **实测**：同一 CLI 探针（whoami，V3test）映射耗时 **2702ms → 1720ms（-982ms，-36%）**，usvfs 日志确认不再扩容；探针全链路 `EXIT=0`，总耗时 5.3s → 4.1s。GUI 正常启动复测无回归（主窗口 setup 1.67s，Rust 刷新 185,408 文件 323ms）。
 - 说明：这是映射准备耗时；游戏内首帧/文件访问是否同步变快尚未实机验证（需要启动 Skyrim 实测）；USVFS 静态递归链接仍会枚举全部 mod 文件（语义要求），剩余 ~1.7s 主要是共享内存树节点分配/插入开销，后续可继续压（如批量预分配/精简节点数据）。
+
+### 阶段 4 更新 2：VFS 映射 2702ms → 1541ms（2026-12-27 凌晨）
+
+在对 first USVFS 优化分项计时（files 188,186 / dirs 11,921：quickFindFiles 枚举 727ms、文件节点插入 870ms、UTF-8 转换 30ms、目录插入 39ms）后继续优化：
+1. `winapi.h/.cpp`：新增 `quickForEachFile()` 流式枚举（thread_local 复用 64KB NtQueryDirectoryFile 缓冲，直接回调 UTF-16 名称视图），替代 `quickFindFiles` 每次构造 `vector<FileResult>` + 每项 wstring；旧 `quickFindFiles` 的缓冲也从 1KB 提到 32KB。
+2. `usvfs.cpp`：快速递归链接改用 `quickForEachFile`，回调里用自写 ASCII 快路径/`WideCharToMultiByte` 把文件名转 UTF-8，子目录名收集后再递归（避免重入共享缓冲）；文件链接目标用每目录复用的 `filePathBuf`。
+3. `redirectiontree.h` + `tree_container.h`：新增轻量 `RedirectionDataView`（直接传 const char* 给共享内存 `RedirectionData`，省掉每文件的 `RedirectionDataLocal` 临时 std::string 拷贝）；`addChildNode` 改为单次红黑树 emplace（原来 `node()` 查找 + `set()` 二次查找），异常时擦除占位节点再抛。
+4. 移除临时 UFS 分项计时日志，避免每次插入额外 QPC 开销。
+
+**实测（同一 `run vfstest/whoami` CLI 探针，V3test 518 目录）**：
+- 映射准备：**2702ms → 1541ms（-1161ms，-43%）**；中间步骤：1720（初始 128MB + 直接插子节点）→ 1608（32KB 缓冲 + 单次查找 + DataView）→ 1541–1559（流式枚举 + 快速转换）。
+- **虚拟文件重定向语义验证**：编译 `vfstest.exe`（尝试打开物理 Data 不存在的 `Data\scripts\critterspawn.pex` 并记录前 16 字节），通过 `ModOrganizer.exe -p V3test run vfstest.exe` 走真实 VFS 启动：`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，与 mod 源文件 `E:\Maiden Journey V3\mods\优化-动物脚本优化-CritterMaster\scripts\CritterSpawn.pex` 前 16 字节逐字节一致，说明快速建树后的目录/文件重定向与大小写不敏感查找仍正确。
+- GUI 启动回归正常（2.5s 主窗口 setup，Rust 刷新 185,408 文件 ~320–334ms）。
+- 代码提交：usvfs `1a81c45`（第一轮）→ `f60e826`（本轮）；补丁同步在 workspace `patches/usvfs/`。便携 zip 已再次重打包含最新 `usvfs_x64.dll`。
+- 仍剩 ~1.54s：188k 文件节点在共享内存 boost multi_index 红黑树中的插入/分配约 800ms（每节点仍有 name 双份字符串、shared_ptr 控制块、多份 shared 分配），枚举（含 12k 目录打开 + NtQuery）约 600ms。下一步可做相对句柄遍历、节点内嵌名字/减少分配或并行分片建树。
