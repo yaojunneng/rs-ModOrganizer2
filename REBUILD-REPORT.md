@@ -306,3 +306,12 @@
 - 验证：临时加日志确认两个延后任务确实触发（`storeSettings` 在+0.7s 执行仅 **3ms**、`checkForUpdates` 在+1.0s 执行 **75ms**，均已离开启动关键路径；日志已移除并强制重编，`ModOrganizer.exe` 04:50:01 与提交源码一致）。`refreshProfiles` 阶段 **28–124ms → 3–5ms**；`MainWindow setup` **460–504ms → 409–428ms**；`window show` 228–247ms、`finalizeFrozenModListWidths` 224–239ms；`allowListResize widths` 基线不变；`error_lines=0`。
 - zip 重打（04:50:30，142.1 MB）：全新解压两轮 `titleAt` 2.38s（首次冷启动）/ **0.77s**，`bad_lines=0`。
 - 提交：mo2-mod `f41cf70`；workspace 报告同步。
+
+### 阶段 6 更新 9：首帧列宽占位 + 首帧后精确计算（2026-12-27 凌晨）
+
+- 继续压缩 `finalizeFrozenModListWidths`（224–239ms，位于首帧绘制前）：分列计时显示 Cost 会在列之间转移——单独延迟 Conflicts 列（133ms）后 Flags 列变成 138ms；同时延迟 Conflicts/Flags 后 Category 列变成 134ms；Version 列本身约 85ms（778 行 `QItemDelegate::sizeHint` 文本排版）。结论：任一“全行拉伸 query 列”作为第一个都会触发每 mod 懒状态初始化（约 135ms），无法通过逐列挪动绕开。
+- （另在 `ModInfoRegular` 构造里测过明细：快照 `applyPreReadMeta` 700 个共 24ms、其余 ctor 部分 3ms，create 75ms 的差额在成员初始化/分配；收益太小未改，探针已回退。）
+- 改动（mo2-mod `1ae03f5`，`mainwindow.cpp/.h`）：`finalizeFrozenModListWidths` 对冻结列一律先用典型占位宽度（`COL_CONFLICTFLAGS=3*40=120`、`COL_FLAGS=2*40=80`、`COL_CATEGORY=64`、`COL_VERSION=159`、`COL_PRIORITY=53`，与 V3test ResizeToContents 基线一致，且不小于表头文本宽）设列宽、耗时 **0ms**，记录待精确列；`paintEvent` 首帧绘制并 `allowListResize()` 之后 `QTimer::singleShot(300ms)` 再一次性用原公式 `max(contentWidthHint, header hint)` 精确计算全部冻结列（耗时 217–220ms），只有与占位宽度不同才 `resizeSection` 并记日志；新增 `MainWindow first paint` debug 标记与 `deferred column widths computed in X ms` 日志。
+- 实测：`finalizeFrozenModListWidths` **224–239ms → 0ms**；`DownloadManager::refreshList`（含首帧/paint 与 allowListResize）**338–370ms → 105–113ms**；首帧绘制提前约 230ms；`allowListResize widths` 仍为基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`；延迟精确计算 217–220ms 在首帧后约 +0.5s 执行，V3test 上精确宽度与占位完全一致（无 resize，无视觉跳动）；`MainWindow setup` 408–428ms；`error_lines=0`。注意：其他 profile 若内容宽度与占位不同，首帧后约 0.3s 列宽会微调一次到精确值。
+- zip 重打（04:58:37，142.1 MB）：全新解压两轮 `titleAt` 7.65s（首次冷启动，Defender 扫描新 exe 抖动）/ **0.88s**，`bad_lines=0`。
+- 提交：mo2-mod `1ae03f5`；workspace 报告同步。
