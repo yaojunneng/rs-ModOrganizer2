@@ -117,3 +117,14 @@
 - 虚拟文件系统 / 游戏启动速度：分析 USVFS 映射构建与游戏进程启动耗时，尽量减薄 overlay 映射数量、优化启动参数与日志级别。
 - 使用体验：补齐缺失插件（installer/preview/basic_games 等）与更广的正确性回归。
 
+## 阶段 4：虚拟文件系统 / 游戏启动（2026-12-27 凌晨）
+
+针对新目标的“虚拟文件系统 / 游戏启动速度”，先审计了启动链：`ProcessRunner::runBinary` → `OrganizerCore::beforeRun` → `fileMapping(profileName, ...)` → `UsvfsConnector::updateMapping`（向 usvfs 注册每个启用的 mod 目录、overwrite、本地存档和插件映射）→ `usvfsCreateProcessHooked`。
+
+本轮改动（已提交 mo2-mod `c98987c`）：
+1. **`fileMapping` 复用当前 profile**：游戏启动映射当前 profile 时直接用 `m_CurrentProfile->getActiveMods()`，不再每次启动都构造临时 `Profile` 重新读 `modlist.txt / plugins.txt`；只有映射其他 profile 时才构造。
+2. **VFS 映射准备跳过进度框/processEvents**：`UsvfsConnector::updateMapping()` 原来每次启动都显示 `Preparing vfs` QProgressDialog 并每 10 个映射调用 `processEvents()`（V3test 约 515 个目录映射 → 约 50 次事件泵，且会重入启动期事件循环）。现在只有映射数 > 2048 时才显示进度框并泵事件，常规实例不再有这段开销；映射日志（`VFS mappings updated, linked X dirs and Y files in Zms`）保留用于后续实测。
+
+验证状态：
+- 编译通过；改动后正常启动路径复测仍正常（主窗口 setup ~1.69s；Rust 刷新 185,408 文件 334ms）。
+- 未完成：用命令行 `run` 自动测量游戏启动/映射耗时的探针在测试实例里卡在模块加载阶段（两轮尝试日志都停在加载模块，未进入 refresh/映射），所以 **VFS 映射实际节省的毫秒数尚未实测**；需要在 UI 里实际启动一次游戏或用修好的 CLI 探针来测。下一步继续。
