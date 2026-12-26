@@ -261,3 +261,13 @@
   - 插件加载 198–202ms、`updateFromDisc` 121–168ms、`setupUi` 459–531ms；剩余可继续压的方向：`setupUi`、778 行 items layout (~170ms)、首帧前内容列宽/冲突懒计算 (~230ms)、插件加载 (~200ms)。
 - 便携 zip 重打并验证：`MO2-2.5.2-Rust-Portable.zip` 142.1 MB（mtime 2026-12-27 03:34），全新解压两轮启动 `titleAt` 3.21s（首次冷启动）/ 1.2s，标题正常，`error_lines=0`。
 - 提交：mo2-mod `610be3a`；workspace 报告同步。
+
+### 阶段 6 更新 4：启动杂项瘦身：WebEngine 惰性配置 / 诊断延后 / wizard 惰性导入 / 旧日志清理（2026-12-27 凌晨）
+
+- 细分 `MainWindow ctor setupUi`（此前 460–530ms）发现真正的 `ui->setupUi(this)` 只有 **92–152ms**；其中 **366ms** 来自构造开头的四次 `QWebEngineProfile::defaultProfile()` 调用——首次调用会初始化 QtWebEngine/Chromium profile，即使绝大多数启动根本不会打开内嵌浏览器。
+  - 改动（mo2-mod `a2a7160`）：新增头文件 `webengineprofileconfig.h`（幂等 `configure()`：NoPersistentCookies、http cache 50MB、cache/storage 指向实例 cache；`isConfigured()`），从 `MainWindow` 构造函数移除 profile 调用；改为在首次真正创建 WebEngine 视图前调用：`BrowserDialog`/`ModInfoDialog`/`LootDialog`/`UpdateDialog` 的构造函数（都在 `ui->setupUi` 之前），`MainWindow::cleanup()` 的 `clearAllVisitedLinks()` 仅在已配置时执行。
+  - 实测：`MainWindow setup` 754–854ms → **494–551ms**；`measure_startup.ps1` 干净实例到窗口标题 1.44–1.55s → **1.20–1.32s**；列宽基线不变、`error_lines=0`。
+- `installer_wizard` 启动期导入过重（`installer.py` 顶层 import dialog/runner/utils，连带 PyQt6 widgets、antlr4、wizard 包与 5 个生成 UI，约 80ms）：改为在 `install()` 内延迟导入，`tr()` 内延迟导入 QApplication；源码改动同步到 `install\bin\plugins\installer_wizard\installer.py`，补丁存 workspace `patches/plugins/installer_wizard/installer.py`。实测 `plugins` 加载 **198–202ms → 118–124ms**（`BAIN Wizard Installer` 仍正常加载，无错误）。
+- `log and checks` 阶段（此前 52–105ms）拆分：`env.dump()` **44ms**（安全软件查询、每模块版本信息）+ `QSslSocket::sslLibraryVersionString()` **59ms**（为读版本号加载 6.4MB libcrypto/libssl）都是纯诊断信息；改为窗口 show 之后 `QTimer::singleShot(700, ...)` 延迟执行（实际日志出现在首帧绘制后约 0.35s）。同时 `settings` 阶段（此前 89–109ms）几乎全是 `purgeOldFiles()` 的 `removeOldFiles()`：当日志目录 usvfs 日志超过 5 个时用 `shellDelete()` 删 1 个文件触发 shell COM 初始化约 **92ms**；改为 `QFile::remove` 循环（mo2-mod `ecfe9e6`）。实测 `settings` **89–109ms → 1–2ms**，`log and checks` **52–105ms → 22–23ms**。
+- 汇总实测（V3test，185,408 文件 / 778 mod，热缓存探针）：`plugins 118–124ms`、`OrganizerCore setup 133ms`、`splash 61ms`、`MainWindow setup 494–551ms`（其中真实 setupUi 137–152ms、show 191–201ms）、`finalizeFrozenModListWidths 214–219ms`、`DownloadManager::refreshList`（含 finalize+首帧 allowListResize）327–336ms、`allowListResize widths` 与基线逐项一致、`error_lines=0`；`measure_startup.ps1` 四轮 `titleAt` **1.00–1.06s**（本轮开始时 1.44–1.55s，更早 2.3–2.5s）。
+- 提交：mo2-mod `a2a7160`（WebEngine 惰性配置）、`ecfe9e6`（延迟诊断 + 旧日志清理）；workspace 增加 wizard 补丁并同步报告。便携 zip 重打（03:50，142.1 MB）：全新解压两轮 `titleAt` 2.59s（首次冷启动）/ **0.88s**，wizard 补丁已包含，`error_lines=0`。
