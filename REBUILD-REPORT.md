@@ -298,3 +298,11 @@
 - 实测：`updateFromDisc parts: create` **91–94ms → 71–77ms**；`ModInfo::updateFromDisc()` **123–125ms → 99–107ms**；`measure_startup.ps1` 四轮 `titleAt` 0.91–1.03s；`allowListResize widths` 基线不变；无错误日志。
 - zip 重打（04:35:01，142.1 MB）：全新解压两轮 `titleAt` 6.26s（首次冷启动，Defender 扫描新 exe 抖动）/ **0.75s**。该次干净实例日志有 1 行预期内的更新检查失败：`Github: request for https://api.github.com/... failed ... ContentAccessDenied`（本机直连 GitHub 被拒，非启动错误）。
 - 提交：mo2-mod `c9f7789`；workspace 报告同步。
+
+### 阶段 6 更新 8：setUserInterface 的同步写盘 / 更新检查延后（2026-12-27 凌晨）
+
+- 继续追 `MainWindow ctor refreshProfiles` 阶段 20–124ms 的波动：在构造尾部加临时细分计时，定位到全部在 `m_OrganizerCore.setUserInterface(this)`：① `storeSettings()` → `QSettings::sync()` 在启动路径同步重写 `ModOrganizer.ini`（实测 ini mtime 被更新，耗时 28–124ms，受磁盘/Defender 影响）；② `checkForUpdates()` → `SelfUpdater::testForUpdate` 首次触发 `QNetworkAccessManager` 请求（网络栈/代理初始化同步 30–100ms）。`installTranslator` 循环约 1ms（另优化：缓存 translations 目录列表，无匹配语言文件时不再逐个 `QTranslator::load`，避免约 20 次失败探测）。
+- 改动（mo2-mod `f41cf70`）：`OrganizerCore::setUserInterface` 里 `storeSettings()` 与 `checkForUpdates()` 改为 `QTimer::singleShot(700/1000ms, this, ...)` 延后到窗口显示之后（原先每次关闭/切换 profile 仍会正常写设置）；`installTranslator` 先按一次性列出的 translations 文件列表匹配 `name_<lang>` / 两字母主语言前缀，无匹配直接返回（英文包中英文语言行为不变）；`moapplication.cpp` 的晚期环境/OpenSSL 诊断从 show 后 700ms 再推到 1400ms，避免与 0.7s/1.0s 的两个延后任务叠加。
+- 验证：临时加日志确认两个延后任务确实触发（`storeSettings` 在+0.7s 执行仅 **3ms**、`checkForUpdates` 在+1.0s 执行 **75ms**，均已离开启动关键路径；日志已移除并强制重编，`ModOrganizer.exe` 04:50:01 与提交源码一致）。`refreshProfiles` 阶段 **28–124ms → 3–5ms**；`MainWindow setup` **460–504ms → 409–428ms**；`window show` 228–247ms、`finalizeFrozenModListWidths` 224–239ms；`allowListResize widths` 基线不变；`error_lines=0`。
+- zip 重打（04:50:30，142.1 MB）：全新解压两轮 `titleAt` 2.38s（首次冷启动）/ **0.77s**，`bad_lines=0`。
+- 提交：mo2-mod `f41cf70`；workspace 报告同步。
