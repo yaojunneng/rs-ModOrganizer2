@@ -315,3 +315,11 @@
 - 实测：`finalizeFrozenModListWidths` **224–239ms → 0ms**；`DownloadManager::refreshList`（含首帧/paint 与 allowListResize）**338–370ms → 105–113ms**；首帧绘制提前约 230ms；`allowListResize widths` 仍为基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`；延迟精确计算 217–220ms 在首帧后约 +0.5s 执行，V3test 上精确宽度与占位完全一致（无 resize，无视觉跳动）；`MainWindow setup` 408–428ms；`error_lines=0`。注意：其他 profile 若内容宽度与占位不同，首帧后约 0.3s 列宽会微调一次到精确值。
 - zip 重打（04:58:37，142.1 MB）：全新解压两轮 `titleAt` 7.65s（首次冷启动，Defender 扫描新 exe 抖动）/ **0.88s**，`bad_lines=0`。
 - 提交：mo2-mod `1ae03f5`；workspace 报告同步。
+
+### 阶段 6 更新 10：log and checks 拆分，模块兼容性扫描与 Settings::dump 晚期化（2026-12-27 凌晨）
+
+- 查看日志时间戳定位 `log and checks` 的 21–22ms：`sanity checks` 开始到结束之间，`checkIncompatibilities(env)` 遍历 `env.loadedModules()`（枚举进程模块并读取版本信息）占约 19ms；`Settings::dump()`（纯日志）也会在冷缓存下读 QSettings。两者都只写日志/警告、不弹窗。
+- 改动（mo2-mod `495970e`）：`sanitychecks.h/.cpp` 新增 `checkEnvironmentEarly()`（只做 blocked/missing 检查）并公开 `checkIncompatibilities()`（原 `checkEnvironment()` API 保留未变）；`moapplication.cpp` 启动期改调 `checkEnvironmentEarly(env)`，把 `checkIncompatibilities(lateEnv)` 和 `m_settings->dump()` 移入窗口显示后 1.4s 的晚期诊断（此时模块列表还包含启动过程中加载的模块，更贴近运行态）。
+- 实测：`log and checks` **21–22ms → 2ms**；晚期诊断在 +1.4s 输出 `settings:` / 模块列表 / 兼容性检查 / OpenSSL 版本，无回归；另复核 `finalizeFrozenModListWidths 0ms`、`MainWindow setup 408–420ms`、`deferred column widths computed in 220–226ms`；`measure_startup.ps1` 四轮 `titleAt` **0.88–0.97s**；`error_lines=0`。
+- zip 重打（05:04:06，142.1 MB）：全新解压两轮 `titleAt` 2.35s（首次冷启动）/ **0.78s**，`bad_lines=0`。
+- 提交：mo2-mod `495970e`；workspace 报告同步。
