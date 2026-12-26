@@ -212,3 +212,10 @@
   - 以上 4 个编译安装均 `DEP_OK`；`installer_ncc` 因旧工程 `requires_project` 不兼容当前 CMake 框架配置失败，暂缺；`installer_omod` 仍因缺 .NET OMODFramework/RtfPipe 依赖缺失；`basic_games`（大仓库，SkyrimSE 不需要）暂未拉取。
 - 当前 17 个插件全部加载成功且无错误日志：BSA Extractor/Packer、FNIS Checker、Basic diagnosis、Skyrim SE Support、INI Bakery、INI Editor、BAIN/Bundle/Fomod/Fomod C#/Manual/Simple/BAIN Wizard installers、Python Proxy、DDS Preview、Preview Base/Bsa。插件加载 418ms（Python 的 DDSPreview.py/wizard 导入占 ~200ms）。
 - 便携 zip 再次重打包含新插件（及 plugins/data）并验证全新解压。
+
+### 阶段 5 更新 2：启动微优化 archives 扫描（2026-12-27 凌晨）
+
+- 独立 Qt 探针实测 `ModInfoRegular` 构造分解（769 mod，同一套 V3 junction）：`birthTime` 13.7ms、`readMeta`(15 key) 119.6ms、`QDir::entryList(*.bsa,*.ba2)` 103.8ms。
+- 优化 `ModInfoRegular::archives(true)`：用 Win32 `FindFirstFileW("*.bsa"/"*.ba2")` 通配符查询（内核侧过滤）替代 `QDir::entryList` 全目录扫描，收集后按大小写不敏感排序保持原顺序；同探针实测 110→50ms。
+- 真实 MO2 探针：`updateFromDisc` create 326→267–276ms，`ModInfo::updateFromDisc()` 356→296–312ms；GUI 启动其他阶段无回归。
+- 提交：mo2-mod 最新提交（modinforegular.cpp），workspace 报告同步；zip 重打。
