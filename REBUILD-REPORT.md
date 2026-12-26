@@ -417,3 +417,11 @@
 - 实测：`MainWindow first paint` 23:06:10.574，`settings:` dump 出现在 23:06:14.044（+3.47s），OpenSSL 版本 23:06:14.092；`deferred column widths computed in 140 ms` 在 11.014（+0.44s）；`error_lines=0`。`measure_startup.ps1` 一轮：RUST `titleAt` 0.68/0.78s、C++ 0.66/0.66s（无回退）；V3test 热启动 `window show 69 ms`、`DirectoryRefresher 359 ms`、`onDirectoryRefreshed 14 ms`。
 - zip 重打（07:07:28，142.1 MB，149,027,052 B）：`test_zip24` 全新解压两轮 `bad_lines=0`，`titleAt` 1.93s（首次冷启动）/ **0.58s**（热）。
 - 提交：mo2-mod `6128f30`（本节）+ `5ccb24e`（更新 18）；workspace 报告同步。
+
+### 阶段 6 更新 20：VFS 插入微优化试验（无收益回退）+ 映射期间等待光标（2026-12-27 清晨）
+
+- **VFS 插入试验（无收益，已回退）**：`tree_container.h::addChildNode` 原实现先分配共享内存 key 再 `emplace`，命中已存在子节点（跨 mod 重复文件/目录）时白做一次 key 分配；改为先 `m_Nodes.find(name)` 再插入/覆盖。实测 `run vfstest` 三轮 VFS 映射 **857–867ms**（改前 864–867ms，处于噪声范围），无收益；已回退并重建恢复 `usvfs_x64.dll`（usvfs 仓库工作区干净）。
+- 改动（mo2-mod `d7edc70`，`organizercore.cpp` +7 行）：`beforeRun()` 构建 VFS 映射（大整合包实测约 0.85s）原本在 UI 线程静默阻塞，点击 Launch 后没有任何即时反馈；现在在 `updateMapping`/`updateForcedLibraries` 外包一个 RAII `WaitCursorScope`（`QApplication::setOverrideCursor(Qt::WaitCursor)`，离开作用域恢复，早于游戏启动/锁定遮罩），点击后立即出现等待光标。
+- 验证：`MOApplication`/organizer 重编 DEP_OK；`run_vfstest.ps1` 走完整真实 `beforeRun → updateMapping → usvfsCreateProcessHooked` 链路：`MO2_EXIT=0 elapsed=3.05s`，虚拟文件读取 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31` 与 mod 源文件一致，`VFS mappings updated, linked 518 dirs and 5 files in 835ms`。
+- zip 重打（07:13:37，142.1 MB，149,027,375 B）：`test_zip25` 全新解压两轮 `bad_lines=0`，`titleAt` 1.92s（首次冷启动）/ **0.53s**（热）。
+- 提交：mo2-mod `d7edc70`；workspace 报告同步。
