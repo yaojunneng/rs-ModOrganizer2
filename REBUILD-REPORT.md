@@ -447,3 +447,16 @@
 - 本轮其他无效尝试（均已回退）：启动期 Rust 刷新线程降到 12/8（主窗口无稳定收益，刷新 355–366ms 变慢到 408–411ms）；延迟列宽各列顺序把 Version 提前（98–105ms 无改善）。
 - zip 重打（07:36:55，142.1 MB，149,028,808 B）：`test_zip27` 全新解压两轮 `bad_lines=0`，首次冷启动 5.14s（Defender 扫描新 exe），第二轮热启动 **0.55s**。
 - 提交：mo2-mod `a08423d`；workspace 报告同步。
+
+### 阶段 6 更新 23：启动后半段与游戏启动阶段细分（2026-12-27 清晨，仅测量无代码改动）
+
+- 字体预热 + 下载刷新后延 + Version 快速 sizeHint 之后，用 `MO2_EVENTPROF` 复核 `show()` 的事件分解（临时环境钩子已有，无需改代码）：
+  - `pre-showEvent` 归因 11.4ms / 505 事件（Resize 7.3ms x116、ShowToParent 2.2ms x73、Show 1.1ms x84）；
+  - `MainWindow::showEvent` 各段合计约 16ms（readSettings 7ms、settings-restore+nxm 4ms、logList 4ms、其余 0–1ms）；
+  - 剩余最大间隙 41.1ms 归因于 `Show` 事件 on `QWidgetWindow/MainWindowWindow`（Windows 原生窗口显示/激活路径），不是应用层循环；窗口 `show` 整体 36–71ms（多数 40–60ms），首帧在 show 返回后 18–21ms 绘制。
+- 游戏启动阶段临时计时（`PRPROF`，已移除；CLI `run vfstest` 走真实 `beforeRun → updateMapping → usvfsCreateProcessHooked` 链路）：
+  - `beforeRun 1224.0 ms` = CLI 无 splash 时等待初始目录刷新（~380ms）+ `VFS mappings updated ... 830ms` + 保存/插件回调/构建映射列表合计约 14ms；
+  - `checkSteam/checkBlacklist/adjustForVirtualized`（checks）5.1ms；`startBinary`（CreateProcessW + 注入 + context 写入）4.1ms；
+  - 虚拟文件读取仍为 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，`MO2_EXIT=0`，总耗时 2.99s。
+  - 结论：GUI 点击 Launch 时目录刷新已完成，点击到游戏进程创建的主要阻塞就是 VFS 映射 830ms（已由等待光标覆盖），其余检查/启动合计 <10ms；后续要继续提升游戏启动速度只能深挖 USVFS 共享内存树构建（188k 节点约 4–5 次共享内存分配/节点），本轮未做结构性改动。
+- 源码与 mo2-mod `a08423d` 完全一致（`processrunner.cpp` 等临时改动已还原重编，无 PRPROF/VIEWPROF/CTORPROF 残留，`error_lines=0`，`deferred column widths 17ms`）；便携 zip 保持 07:36:55 版（142.1 MB，149,028,808 B，`test_zip27` 热启动 0.55s）。
