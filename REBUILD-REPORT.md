@@ -236,3 +236,10 @@
 - 优化：把 `DDSPreview.py` 拆成轻量特插件壳（仅依赖已加载的 `mobase`）+ `plugins\data\DDSPreviewImpl.py`（重型 Qt/OpenGL/DDS 类与 `make_preview()` 控件构建逻辑），壳在第一次 `genFilePreview/genDataPreview/previewFromDDSFile` 时才用 importlib 按路径加载 Impl，并按当前插件设置构造 `DDSOptions/ColourChannels/DDSChannelManager`；`settings()` 的通道默认值改回字面量 `"RGBA"`，`tr()` 才导入 `QCoreApplication`。
 - 验证：`python -m py_compile` 两文件通过；启动日志 `PluginContainer::loadPlugins()` **418ms → 203ms**，`DDS Preview Plugin` 正常加载且不再误扫 `DDSPreviewImpl.py`（已移到 `plugins\data\`），无错误日志。
 - 补丁同步在 workspace `patches/plugins/preview_dds/`；zip 重打。
+
+### 阶段 6 更新 2：主窗口列宽计算优化（2026-12-27 凌晨）
+
+- 细分 MainWindow 启动耗时发现：`lists+tabs` 阶段的 `resizeLists()` 占 321–335ms，其中几乎全在 `modList->header()->sectionSize(i)` 循环——列模式为 `ResizeToContents` 时，Qt 会为 778 个 mod × 多列逐格调用 delegate `sizeHint` 来算内容宽度。
+- 优化：`resizeLists()` 只对 `Interactive` 模式的列检查 `sectionSize < 10`，跳过 `ResizeToContents`/`Stretch` 列的强制计算（这些列由 Qt 自己定宽，且首帧 `allowListResize()` 会把它们切成 `Interactive`）。
+- 验证：`resizeLists` **321–335ms → 0ms**；`allowListResize` 日志列宽与基线逐项一致（`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`），视觉布局不变；`MainWindow setup` 1652ms → 1535ms（净省约 117ms，一部分宽度计算被推迟到首帧触发）。另外将 DataTab/DownloadsTab/SavesTab、refreshFilters/readSettings 的 debug 分段日志保留便于后续排查。
+- 提交：mo2-mod 最新提交（mainwindow.cpp），workspace 报告同步，zip 重打。
