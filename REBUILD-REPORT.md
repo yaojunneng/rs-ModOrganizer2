@@ -281,3 +281,12 @@
   - 试过 `ModListView::setUniformRowHeights(true)`（先验证 778 行实际行高全部为 20px）：A/B 实测 `show` 188–199ms（开）vs 189ms（关）、finalize 无变化，因慢点在字体回退而非逐行 delegate，已**回退**以保持原行高语义。
 - 复核：`allowListResize widths` 仍为基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`；`measure_startup.ps1` 四轮 `titleAt` 0.99–1.06s；`MainWindow setup` 469–550ms；`error_lines=0`；`timeout` 诊断仍在 show 后约 0.4s 输出。zip 重打（04:15:52，142.1 MB）：全新解压第二轮 `titleAt` **0.88s**、`error_lines=0`（该次全新解压首轮 13.18s，明显是冷盘/Defender 扫描抖动，此前同类首轮为 2.6–3.2s）。
 - 提交：mo2-mod `6a39e6f`；workspace 报告同步。
+
+### 阶段 6 更新 6：Data 标签页惰性初始化（2026-12-27 凌晨）
+
+- 细分 `MainWindow ctor dataTab`（41–82ms）发现全部时间在 `FileTreeModel` 构造的 `IconFetcher` 成员：`IconFetcher()` 调 `getPixmapIcon(QFileIconProvider::File/Folder)` 取系统图标，首次触发 shell 图标初始化 ~70–80ms；而 Data 标签页启动时是隐藏页（`updateTree()` 在隐藏时只置 `m_needUpdate`）。
+- 改动（mo2-mod `96eff08`，`datatab.cpp/.h`）：把 `FileTree`（及其 `FilterWidget::setList`，因为 FilterWidget 需要视图已有模型才能包装）移到新的 `DataTab::ensureTree()`，在 `activated()` / `doUpdateTree()` / `ensureFullyLoaded()` / `onRefresh()` 首次需要时创建；`restoreState()` 只保存 `Settings*` 并 `QSignalBlocker` 包住两个复选框恢复，避免启动期 `toggled → updateOptions()` 提前建树；`ensureTree()` 创建后补做 `geometry().restoreState(ui.tree->header())` 并依据复选框状态 `setFlags`；`updateOptions()` 在树尚未创建时直接返回（`ensureTree()` 会应用当前勾选状态）。另保留 `DataTab::ensureTree created the FileTree in X ms` debug 日志。
+- 验证：① 正常启动 `MainWindow ctor dataTab` **41–82ms → 0ms**，`profile+dialogs` 0ms，`allowListResize widths` 基线不变（`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[305,40,53,74]`），`error_lines=0`；② 临时环境钩子 `MO2_TEST_OPEN_DATATAB` 在 showEvent 末尾切换到 Data 标签，日志出现 `DataTab::ensureTree created the FileTree in 42 ms`、应用未崩溃（`alive=True`），验证完已移除该钩子并重建。
+- 实测：`MainWindow setup` 460–487ms（此前 469–550）；`measure_startup.ps1` 四轮 `titleAt` **0.89–1.01s**（前一轮 0.99–1.06s）。refreshProfiles 阶段受 Rust 16 线程刷新争用有 20–110ms 波动。
+- zip 重打（04:30:07，142.1 MB）：全新解压两轮 `titleAt` 2.52s（首次冷启动）/ **0.82s**，`error_lines=0`。
+- 提交：mo2-mod `96eff08`；workspace 报告同步。
