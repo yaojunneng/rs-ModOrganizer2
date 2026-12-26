@@ -168,3 +168,13 @@
 - **实测**：同一 whoami CLI 探针 VFS 映射 **1541ms → 1289ms**（又 -252ms；相对最初 2702ms 已 -1413ms，-52%），探针全链路 4.1s → 3.8s。
 - **正确性复验**：`vfstest.exe`（打开物理不存在的 `Data\scripts\critterspawn.pex`）经 MO2 `run` 启动仍返回 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，与 mod 源文件一致；映射日志 1302ms。
 - 剩余 ~1.29s 中：共享内存树文件节点插入/分配约 800ms（188k 节点，每节点多次 shared 分配 + name 双份），NtQuery/句柄枚举约 400–450ms。下一步可继续精简节点分配（合并字符串/内嵌名字/批量预分配）或按子树并行插入。
+
+### 阶段 4 更新 4：节点名只存一份，VFS 映射 1289ms → 1230ms（2026-12-27 凌晨）
+
+- 共享内存红向树每个节点原来同时存 `m_Name`（StringT）和父节点 map key（StringT），等于每个文件/目录都多一次共享内存字符串分配+拷贝。
+- 本轮改动（USVFS 仓库最新提交，补丁同步 workspace `patches/usvfs/`）：
+  - `directory_tree.h`：`m_Name` 从 `StringT` 改为 `std::string_view`，指向父节点 map 里那条 key（共享内存节点式 map 的 key 地址稳定）；`name()/path()/removeFromTree` 等改为基于 view；`set()` 插入后把子节点的 `m_Name` 指向 `m_Nodes` 中存下的 key。
+  - `tree_container.h`：`addChildNode`/`addNode`/`copyTree` 在把节点挂进 map 后统一把 `m_Name` 指向 map key；`copyTree`（扩容时重建树）从旧节点名重新建立新 map key 再指向它，扩容后的指针安全保持。
+- **实测**：同一 `run whoami/vfstest` CLI 探针 VFS 映射 **1289ms → 1230ms**（相对最初 2702ms **-54.5%**；-1472ms）。
+- **正确性复验**：`vfstest.exe` 虚拟路径仍读到 `FA57C0DE03020001000000006A3F7F31` 与 mod 源文件一致；探针退出码 0。
+- 当前 1230ms 大致：共享内存节点插入/分配仍最大头（~750ms），句柄枚举 + NtQuery ~400ms，其余为节点/字符串杂项。下一步方向：减少每节点剩余的 shared_ptr 控制块分配或改用更紧凑的索引结构、并行按顶层虚拟目录分片建树。
