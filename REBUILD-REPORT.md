@@ -460,3 +460,13 @@
   - 虚拟文件读取仍为 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，`MO2_EXIT=0`，总耗时 2.99s。
   - 结论：GUI 点击 Launch 时目录刷新已完成，点击到游戏进程创建的主要阻塞就是 VFS 映射 830ms（已由等待光标覆盖），其余检查/启动合计 <10ms；后续要继续提升游戏启动速度只能深挖 USVFS 共享内存树构建（188k 节点约 4–5 次共享内存分配/节点），本轮未做结构性改动。
 - 源码与 mo2-mod `a08423d` 完全一致（`processrunner.cpp` 等临时改动已还原重编，无 PRPROF/VIEWPROF/CTORPROF 残留，`error_lines=0`，`deferred column widths 17ms`）；便携 zip 保持 07:36:55 版（142.1 MB，149,028,808 B，`test_zip27` 热启动 0.55s）。
+
+### 阶段 6 更新 24：meta.ini 版本号解析移到预读线程（2026-12-27 清晨）
+
+- 细分 `ModInfo::updateFromDisc` 的 create 阶段（临时日志，已移除）：`dirs 1ms, pre 30–34ms, createFrom 42–48ms, treeJoin 0ms`；`applyPreReadMeta` 占 `createFrom` 的 26.8ms/700 个 mod（日期解析 0.7ms、分类+其余 0.4ms），其余 ctor 3.2ms。
+- 根因：`m_Version.parse(versionString)`、`m_NewestVersion = pre.newestVersion`、`m_IgnoredVersion = pre.ignoredVersion` 三处 `VersionInfo::parse` 每次都新建并编译一个 `QRegularExpression`（约 30µs/mod × 3），在主线程串行花了约 24ms。
+- 改动（mo2-mod `295d8e6`，`modinforegular.h/.cpp`，+12/-5 行）：`ModInfoPreRead` 的 `versionString/newestVersion/ignoredVersion` 三个字符串改为已解析的 `MOBase::VersionInfo` 值；`preReadMeta` 在 10 个工作线程里读取字符串并构造 `VersionInfo`；`applyPreReadMeta` 直接拷贝三个值。
+- 实测（V3test，三轮）：\`updateFromDisc parts: create\` **76–89ms → 65–79ms**（干净轮 65/72ms，系统抖动轮 99ms）；\`ModInfo::updateFromDisc()\` **83–97ms → 72–79ms**；\`OrganizerCore setup\` **94–110ms → 84–93ms**；\`allowListResize widths\` 不变（\`modList=[263,120,80,0,64,0,0,159,0,53,0]\`、\`espList=[322,40,53,74]\`）；\`deferred column widths computed\` 18–25ms；\`error_lines=0\`。
+- 其他试验（均已回退/仅诊断）：把 fileTree 预取线程从 4 调到 6/8/12 在预解析后仍无收益且波动更大；临时跳过 meta.ini 解析能把 pre 阶段从 30ms 降到 9ms，但 createFrom 因树预取并发争用涨到 66ms，总 create 只省 ~5–7ms，未改写 QSettings 解析（meta.ini 含引号/转义/数组/QVariant 复杂格式，替换风险高于收益）。
+- zip 重打（07:56:11，142.1 MB，149,029,162 B）：\`test_zip28\` 全新解压两轮 \`bad_lines=0\`，首次冷启动 9.02s（新 exe 的 Defender 扫描抖动），第二轮热启动 **0.55s**。
+- 提交：mo2-mod \`295d8e6\`；workspace 报告同步。
