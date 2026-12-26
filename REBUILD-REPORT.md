@@ -342,3 +342,11 @@
 - **内存**：`measure_mem.ps1`（V3test）Rust 模式工作集 **359.4–359.5 MB**（本轮前约 395 MB，降约 35 MB），C++ 刷新模式 466.7–467.4 MB（此前 ~510 MB）。
 - zip 重打（05:34:14，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 6.26s（首次冷启动，Defender 抖动）/ 1.02s（热启；同版本此前测得 0.78s，属机器波动）。
 - 提交：mo2-mod `55c3ef6`；workspace 报告同步。
+
+### 阶段 6 更新 13（调查记录，无代码改动）：setupUi / python 初始化拆解（2026-12-27 凌晨）
+
+- **Python 代理初始化 66ms 拆解**（临时在 `plugin_python/.../pythonrunner.cpp` 打点，已回退）：`interpreter` 13–14ms、`mobase` 导入 38ms、`config`（logging/stream 配置）7–8ms、main/sys ~0ms。`mobase` 38ms 的大头是 `mobase.cpp` 顶层 `py::module_::import("PyQt6"/QtCore/QtGui/QtWidgets)`；尝试改成 PEP 562 惰性 `__getattr__` 后实测 mobase 导入反而 38→60ms（去掉顶层导入让 pybind11_qt bindings 注册路径触发更多按需 PyQt6/sip 初始化），已回退，插件 DLL 重建回原版。
+- **`setupUi` 135–150ms 拆解**（临时复用事件分析器记录构造期 3094 个事件，已移除）：单一大间隔 **112ms** 位于 `MainWindow` 上一条 ChildAdded 之后、下一事件 `QAction/actionAdd_Profile` 之前，对应 `setupUi` 开头的 `setWindowIcon` + 首个 `QAction(actionInstallMod)` + 首次 `QIcon::addFile(":/MO/gui/resources/system-installer.png")` 区间（首次 Qt 图标/资源初始化）。独立 Qt 探针对比：首次 `QIcon::addFile(png)` 14.1ms、第二次 0.2ms、`setIcon` 0.1ms。属一次性成本，未找到不改变 UI 行为的省法。
+- **`OrganizerCore setup` 111ms 拆解**：`checkPaths 1ms、setGame 0、createDefaultProfile 0、loadCategories 0、updateExecutablesList 0、updateModInfoFromDisc 106ms、setDeferRefresh 0、setCurrentProfile 12ms`；无低风险可省项。另 `PluginList::refresh` 26ms、`refreshBSAList` 24ms 依赖虚拟目录/归档状态，未动。
+- 以上临时探针均已清理，构建源码与 mo2-mod 仓库一致（HEAD `55c3ef6`）；复核 `MainWindow setup 405ms`、`finalizeFrozenModListWidths 0ms`、`MainWindow first paint` 正常、`allowListResize widths` 基线一致、无 EVPROF/CTORPROF 日志残留。交付 zip 保持 05:34:14 版（142.1 MB）。
+- workspace 报告同步。
