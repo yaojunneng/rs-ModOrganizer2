@@ -883,7 +883,7 @@ static BOOL linkDirectoryStaticLegacy(LPCWSTR source, LPCWSTR destination, unsig
 // destination node instead of decomposing/walking the full destination path
 // from the root for every single entry.
 static void linkDirectoryChildrenFast(
-    usvfs::HookContext *ctx, const std::wstring &sourceDir,
+    usvfs::HookContext *ctx, HANDLE sourceHandle, const std::wstring &sourceDir,
     const std::string &sourceDirU8Slash, const std::wstring &destDirW,
     const std::string &destDirU8Slash,
     const usvfs::RedirectionTree::NodePtrT &destNode, unsigned int flags,
@@ -908,11 +908,7 @@ static void linkDirectoryChildrenFast(
   fctx.filePathBuf = &filePathBuf;
   fctx.childDirs.reserve(8);
 
-  std::wstring findDir = sourceDir;
-  if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
-    findDir = LR"(\\?\)" + findDir;
-  }
-  winapi::ex::wide::quickForEachFile(findDir.c_str(), L"*", &fctx, &fastEnumEntry);
+  winapi::ex::wide::quickForEachFileInHandle(sourceHandle, &fctx, &fastEnumEntry);
 
   for (const auto &child : fctx.childDirs) {
     const std::wstring childSource = sourcePrefix + child.nameW;
@@ -929,9 +925,14 @@ static void linkDirectoryChildrenFast(
       childNode = destNode.get().get()->node(child.nameU8);
     }
     if (childNode) {
-      linkDirectoryChildrenFast(ctx, childSource, childSourceU8Slash, childDestW,
-                                childDestU8Slash, childNode, flags, overwriteDirs,
-                                skipDirectories, skipFileSuffixes);
+      HANDLE childHandle = winapi::ex::wide::openRelativeDirectoryForEnumeration(
+          sourceHandle, child.nameW.c_str(), child.nameW.size());
+      if (childHandle != INVALID_HANDLE_VALUE) {
+        linkDirectoryChildrenFast(ctx, childHandle, childSource, childSourceU8Slash,
+                                  childDestW, childDestU8Slash, childNode, flags,
+                                  overwriteDirs, skipDirectories, skipFileSuffixes);
+        ::CloseHandle(childHandle);
+      }
     }
   }
 }
@@ -990,9 +991,19 @@ BOOL WINAPI usvfsVirtualLinkDirectoryStatic(LPCWSTR source, LPCWSTR destination,
         }
 
         if (destNode && ((flags & LINKFLAG_RECURSIVE) != 0)) {
-          linkDirectoryChildrenFast(context, sourceDirW, sourceU8, destDirW,
-                                    destDirU8Slash, destNode, flags, overwriteDirs,
-                                    skipDirectories, skipFileSuffixes);
+          std::wstring findDir = sourceDirW;
+          if (findDir.length() >= MAX_PATH &&
+              !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
+            findDir = LR"(\\?\)" + findDir;
+          }
+          HANDLE rootHandle =
+              winapi::ex::wide::openDirectoryForEnumeration(findDir.c_str());
+          if (rootHandle != INVALID_HANDLE_VALUE) {
+            linkDirectoryChildrenFast(context, rootHandle, sourceDirW, sourceU8,
+                                      destDirW, destDirU8Slash, destNode, flags,
+                                      overwriteDirs, skipDirectories, skipFileSuffixes);
+            ::CloseHandle(rootHandle);
+          }
         }
 
         context->updateParameters();

@@ -444,6 +444,80 @@ std::vector<FileResult> quickFindFiles(LPCWSTR directoryName, LPCWSTR pattern)
   return result;
 }
 
+HANDLE openDirectoryForEnumeration(LPCWSTR directoryName)
+{
+  return CreateFileW(directoryName, GENERIC_READ,
+                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+}
+
+HANDLE openRelativeDirectoryForEnumeration(HANDLE parent, LPCWSTR name, size_t nameLength)
+{
+  using NtOpenFileFn = NTSTATUS(WINAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+                                          PIO_STATUS_BLOCK, ULONG, ULONG);
+  static NtOpenFileFn ntOpenFile = reinterpret_cast<NtOpenFileFn>(
+      ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "NtOpenFile"));
+  if (ntOpenFile == nullptr) {
+    return INVALID_HANDLE_VALUE;
+  }
+
+  UNICODE_STRING us;
+  us.Buffer = const_cast<PWSTR>(name);
+  us.Length = static_cast<USHORT>(nameLength * sizeof(WCHAR));
+  us.MaximumLength = us.Length;
+
+  OBJECT_ATTRIBUTES oa = {};
+  oa.Length = sizeof(oa);
+  oa.RootDirectory = parent;
+  oa.ObjectName = &us;
+
+  HANDLE child = INVALID_HANDLE_VALUE;
+  IO_STATUS_BLOCK iosb = {};
+  constexpr ACCESS_MASK kFileGenericRead = 0x00120089;
+  constexpr ULONG kShareValidFlags = 7;
+  constexpr ULONG kOpenOptions = 0x00000020 | 0x00400000;  // SYNCHRONOUS_IO_NONALERT | OPEN_FOR_BACKUP_INTENT
+  const NTSTATUS st = ntOpenFile(&child, kFileGenericRead, &oa, &iosb, kShareValidFlags,
+                                 kOpenOptions);
+  if (st < 0) {
+    return INVALID_HANDLE_VALUE;
+  }
+  return child;
+}
+
+void quickForEachFileInHandle(HANDLE hdl, void *context, QuickFileVisitor visitor)
+{
+  static const unsigned int BUFFER_SIZE = 64 * 1024;
+  thread_local std::vector<uint8_t> buffer(BUFFER_SIZE);
+
+  if (hdl == INVALID_HANDLE_VALUE) {
+    return;
+  }
+
+  NTSTATUS res = STATUS_SUCCESS;
+  while (res == STATUS_SUCCESS) {
+    IO_STATUS_BLOCK status;
+
+    res = NtQueryDirectoryFile(hdl, nullptr, nullptr, nullptr, &status,
+                               buffer.data(), BUFFER_SIZE, FileFullDirectoryInformation,
+                               FALSE,
+                               static_cast<PUNICODE_STRING>(usvfs::UnicodeString(L"*")),
+                               FALSE);
+    if (res == STATUS_SUCCESS) {
+      auto *info = reinterpret_cast<FILE_FULL_DIR_INFORMATION *>(buffer.data());
+      uint8_t *endPos = buffer.data() + status.Information;
+      while (reinterpret_cast<uint8_t *>(info) < endPos) {
+        visitor(context, info->FileName, info->FileNameLength / sizeof(wchar_t),
+                info->FileAttributes);
+        if (info->NextEntryOffset == 0) {
+          break;
+        }
+        info = reinterpret_cast<FILE_FULL_DIR_INFORMATION *>(
+            reinterpret_cast<uint8_t *>(info) + info->NextEntryOffset);
+      }
+    }
+  }
+}
+
 void quickForEachFile(LPCWSTR directoryName, LPCWSTR pattern, void *context,
                       QuickFileVisitor visitor)
 {

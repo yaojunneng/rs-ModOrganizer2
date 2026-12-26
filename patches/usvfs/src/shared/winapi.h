@@ -538,6 +538,17 @@ using QuickFileVisitor = void (*)(void *context, LPCWSTR fileName,
 void quickForEachFile(LPCWSTR directoryName, LPCWSTR pattern, void *context,
                       QuickFileVisitor visitor);
 
+/** open a directory handle suitable for quickForEachFileInHandle */
+HANDLE openDirectoryForEnumeration(LPCWSTR directoryName);
+
+/** open a subdirectory handle relative to an already-open parent handle */
+HANDLE openRelativeDirectoryForEnumeration(HANDLE parent, LPCWSTR name, size_t nameLength);
+
+/** streaming enumeration on an already-open directory handle (no CreateFileW
+ *  per directory, no vector/wstring copies) */
+void quickForEachFileInHandle(HANDLE directoryHandle, void *context,
+                              QuickFileVisitor visitor);
+
 /**
   * @brief create the specified directory including all intermediate
   * directories

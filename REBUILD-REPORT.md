@@ -158,3 +158,13 @@
 - GUI 启动回归正常（2.5s 主窗口 setup，Rust 刷新 185,408 文件 ~320–334ms）。
 - 代码提交：usvfs `1a81c45`（第一轮）→ `f60e826`（本轮）；补丁同步在 workspace `patches/usvfs/`。便携 zip 已再次重打包含最新 `usvfs_x64.dll`。
 - 仍剩 ~1.54s：188k 文件节点在共享内存 boost multi_index 红黑树中的插入/分配约 800ms（每节点仍有 name 双份字符串、shared_ptr 控制块、多份 shared 分配），枚举（含 12k 目录打开 + NtQuery）约 600ms。下一步可做相对句柄遍历、节点内嵌名字/减少分配或并行分片建树。
+
+### 阶段 4 更新 3：相对句柄遍历，VFS 映射 1541ms → 1289ms（2026-12-27 凌晨）
+
+- 枚举仍占约 600ms，主要因为对 11,921 个子目录逐个 `CreateFileW(完整长路径)`（每次都从根做路径解析）。
+- 本轮改动（USVFS 仓库最新提交，补丁同步到 workspace `patches/usvfs/`）：
+  - `winapi.h/.cpp` 新增 `openDirectoryForEnumeration()`（每 mod 根目录只开一次句柄）、`openRelativeDirectoryForEnumeration(parent, name, len)`（`NtOpenFile` + `RootDirectory=父句柄`，`FILE_GENERIC_READ`/`FILE_SHARE_VALID_FLAGS`/`SYNCHRONOUS_IO_NONALERT|OPEN_FOR_BACKUP_INTENT`，与 Rust 遍历器同参数）、`quickForEachFileInHandle(handle, ...)`（改为在已打开句柄上 64KB 流式枚举）；
+  - `usvfs.cpp` 快速递归链接改为“句柄递归”：枚举完当前目录后，对收集到的子目录用相对句柄打开（子句柄用 `NtOpenFile` 一步定位，不再重复解析长路径），递归后 `CloseHandle`；根目录支持 `\\?\` 长路径前缀。
+- **实测**：同一 whoami CLI 探针 VFS 映射 **1541ms → 1289ms**（又 -252ms；相对最初 2702ms 已 -1413ms，-52%），探针全链路 4.1s → 3.8s。
+- **正确性复验**：`vfstest.exe`（打开物理不存在的 `Data\scripts\critterspawn.pex`）经 MO2 `run` 启动仍返回 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，与 mod 源文件一致；映射日志 1302ms。
+- 剩余 ~1.29s 中：共享内存树文件节点插入/分配约 800ms（188k 节点，每节点多次 shared 分配 + name 双份），NtQuery/句柄枚举约 400–450ms。下一步可继续精简节点分配（合并字符串/内嵌名字/批量预分配）或按子树并行插入。
