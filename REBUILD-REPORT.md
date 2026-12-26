@@ -128,3 +128,18 @@
 验证状态：
 - 编译通过；改动后正常启动路径复测仍正常（主窗口 setup ~1.69s；Rust 刷新 185,408 文件 334ms）。
 - 未完成：用命令行 `run` 自动测量游戏启动/映射耗时的探针在测试实例里卡在模块加载阶段（两轮尝试日志都停在加载模块，未进入 refresh/映射），所以 **VFS 映射实际节省的毫秒数尚未实测**；需要在 UI 里实际启动一次游戏或用修好的 CLI 探针来测。下一步继续。
+
+### 阶段 4 更新：CLI 探针修复 + VFS 映射实测与 USVFS 优化（2026-12-27 凌晨）
+
+- **修复 CLI 死锁回归**：上一轮的“延迟初始刷新”原来只按 `m_UserInterface==nullptr` 判断，命令行命令（`run` 等）不经过 `MOApplication::run()` 的 splash，导致 `beforeRun`/`fileMapping` 永远等待 `directoryStructureReady`，且 `afterRun` 后的刷新也被延迟。现改为显式 `m_DeferRefreshForSplash` 标志（仅 GUI 首次启动在 `doOneRun` 设置），并在 `beforeRun` / `fileMapping` 入口按需 `startDeferredRefresh()`；CLI `run` 与 GUI 启动都正常（mo2-mod `c3dd9ef`）。
+- **拿到真实 VFS 映射数据**：用 `ModOrganizer.exe -p V3test run C:\Windows\System32\whoami.exe` 走完整 `beforeRun -> fileMapping -> UsvfsConnector::updateMapping -> usvfsCreateProcessHooked` 链路，日志 `VFS mappings updated, linked 518 dirs and 2 files in 2702ms`（518 个 mod 目录、usvfs 递归展开约 20 万个文件/子目录）。
+- **定位原因**：
+  1. USVFS 红向树共享内存初始仅 4MB，V3 映射时按 4→8→16→32→64→128MB 连续扩容 5 次（`usvfs` 日志有 5 次 `ran out of memory ... will create another one`），每次都要把整棵树复制到新共享内存块；
+  2. `usvfsVirtualLinkDirectoryStatic` 递归时对每个文件/子目录调用 `addFile/addDirectory`，每次都把完整目标路径从根重新分解、遍历一遍红向树；
+  3. MO2 侧 `updateMapping` 每次启动都弹进度框并每 10 个映射 `processEvents`（上轮已跳过，映射数<2048 时）。
+- **USVFS fork 优化**（mo2 build/usvfs 提交 `1a81c45`，补丁同步到 workspace `patches/usvfs/`）：
+  - `hookcontext.cpp`：红向树初始共享内存 4MB→**128MB**，反向树 128KB→**1MB**（去掉全部扩容复制；未使用页面不会被实际提交）；
+  - `tree_container.h`：新增 `addChildNode(parent, name, data, flags, overwrite)`，直接在已知父节点下插入/覆盖子节点；新增 `grow()` 供 bad_alloc 重试；
+  - `usvfs.cpp`：重写递归静态目录链接，用 `addChildNode` 避免每文件从根遍历；仅顶层做 `assertPathExists`，`updateParameters` 只调一次；遇 `bad_alloc` 先 `grow()` 后重试本目录（最多 8 次），异常布局回退原 legacy 实现。
+- **实测**：同一 CLI 探针（whoami，V3test）映射耗时 **2702ms → 1720ms（-982ms，-36%）**，usvfs 日志确认不再扩容；探针全链路 `EXIT=0`，总耗时 5.3s → 4.1s。GUI 正常启动复测无回归（主窗口 setup 1.67s，Rust 刷新 185,408 文件 323ms）。
+- 说明：这是映射准备耗时；游戏内首帧/文件访问是否同步变快尚未实机验证（需要启动 Skyrim 实测）；USVFS 静态递归链接仍会枚举全部 mod 文件（语义要求），剩余 ~1.7s 主要是共享内存树节点分配/插入开销，后续可继续压（如批量预分配/精简节点数据）。
