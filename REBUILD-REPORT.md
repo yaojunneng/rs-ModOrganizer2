@@ -350,3 +350,11 @@
 - **`OrganizerCore setup` 111ms 拆解**：`checkPaths 1ms、setGame 0、createDefaultProfile 0、loadCategories 0、updateExecutablesList 0、updateModInfoFromDisc 106ms、setDeferRefresh 0、setCurrentProfile 12ms`；无低风险可省项。另 `PluginList::refresh` 26ms、`refreshBSAList` 24ms 依赖虚拟目录/归档状态，未动。
 - 以上临时探针均已清理，构建源码与 mo2-mod 仓库一致（HEAD `55c3ef6`）；复核 `MainWindow setup 405ms`、`finalizeFrozenModListWidths 0ms`、`MainWindow first paint` 正常、`allowListResize widths` 基线一致、无 EVPROF/CTORPROF 日志残留。交付 zip 保持 05:34:14 版（142.1 MB）。
 - workspace 报告同步。
+
+### 阶段 6 更新 14：插件头并行解析（2026-12-27 凌晨）
+
+- 首帧前 `OrganizerCore::refreshESPList()` 的 22–26ms 拆解（临时打点已移除）：虚拟根目录扫描 1ms、`ESPInfo` 构造（每个插件打开并解析 ESP/ESM/ESL 头部，246 个文件）19ms、其余 3ms。
+- 改动（mo2-mod `464b182`，`pluginlist.h/.cpp`）：新增 `ESPInfoHeader` 预读结构；`PluginList::refresh` 先用 `refreshThreadCount` 个线程并行调用与原来相同的 `ESP::File` 解析逻辑（`isMaster/isLight/isMedium/isDummy/author/description/masters`，异常记入 `errorMessage`），再在主线程按原顺序构造 `ESPInfo`（错误日志与各字段语义保持一致）。
+- 实测：`espInfo(246)` **19ms → 6–7ms**；`PluginList::refresh()` **22ms → 10ms**；`refreshESPList` 22–26ms → **10–12ms**；`onDirectoryRefreshed` 48–52ms → **33–35ms**；`allowListResize widths` 基线不变（`espList=[305,40,53,74]`）、无 `failed to parse plugin`、`error_lines=0`。
+- zip 重打（05:49:48，142.1 MB）：全新解压两轮 `bad_lines=0`，`titleAt` 2.11s（首次冷启动）/ **0.75s**。
+- 提交：mo2-mod `464b182`；workspace 报告同步。
