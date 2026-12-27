@@ -813,3 +813,11 @@
 - zip 重打（13:08:01，142.5 MB，149,065,763 B；含新版 `ModOrganizer.exe`、`installer_fomod_csharp.dll`、`mo2core.dll` `b01b303`）：`test_zip58` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.98s / 热启动 0.58s。
 - 提交：installer_fomod_csharp `6b3d9f0`；mo2-mod `5526c0b`；workspace 报告与 `patches/plugins/installer_fomod_csharp/csharp_interface.cpp` 同步。清理：`qtprobe` → `qtprobe_clr_pyearly`，日志 → `install_logs_final18`，`test_zip57.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest58`、`dist\_old_staging_v6_130749` 入回收站。
 - 风险/未验证：C# Fomod 安装流程未实机测试（仅验证插件加载与 `CSharp::init` 正常、5 轮启动稳定）；CLR 在 worker 线程初始化、主线程后加载插件已 5 轮 + CLI 验证；`MO2_NO_CLRWARM`/`MO2_NO_PYPREINIT` 可分别关闭两项预热。
+
+### 阶段 6 更新 57：updateFromDisc 的 create 阶段拆解（QDateTime/分类解析前移无收益，已回退）（2026-12-27 中午）
+
+- 目标：拆解 `ModInfo::updateFromDisc` 的 create 阶段（近期稳定在 48–53ms，主线程 778 个 mod 逐个构造）。
+- 假设与实验：`applyPreReadMeta` 仍在主线程对每个 mod 做 3 次 `QDateTime::fromString(..., Qt::ISODate)` 及 `categoriesString.split` / `toInt` / `CategoryFactory::categoryExists`。把这些纯解析移入 worker 的 `preReadMeta`（`ModInfoPreRead` 新增预解析 QDateTime 与 parsedCategories/primary 字段，`applyPreReadMeta` 只做拷贝）。
+- 实测：改后 6 轮 `create = 51 / 49 / 53 / 53 / 48 / 51 ms`（改前 51 / 53ms），**没有可测收益**；这些解析成本很低（合计约 1–2ms 量级），create 主要花在 `ModInfoRegular`/`ModInfoWithConflictInfo` 构造、`NexusBridge` 与 4 个信号连接、QString 拷贝及对象分配上。
+- 结论：已全部回退（`modinforegular.h/.cpp` 恢复，逐文件哈希与 mo2-mod `5526c0b` 一致）。回退后重编并 sanity：`create 49ms`、`DirectoryRefresher::refresh() 298ms（scan 107.4 / tree 98.9 / steal+bsa 60.2，0 bad lines）`、`bad=0`（该轮 plugins 175ms 为新 exe 冷启动波动，此前 5 轮为 43–53ms）。
+- 状态：无新代码提交；zip58（149,065,763 B，mo2core `b01b303` + mo2-mod `5526c0b` + installer_fomod_csharp `6b3d9f0`）保持有效。清理：qtprobe → `qtprobe_create_meta`，日志 → `install_logs_final19`，`mod_meta_cache.dat` 归 `cache_backup`。
