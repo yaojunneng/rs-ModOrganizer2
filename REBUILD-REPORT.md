@@ -821,3 +821,15 @@
 - 实测：改后 6 轮 `create = 51 / 49 / 53 / 53 / 48 / 51 ms`（改前 51 / 53ms），**没有可测收益**；这些解析成本很低（合计约 1–2ms 量级），create 主要花在 `ModInfoRegular`/`ModInfoWithConflictInfo` 构造、`NexusBridge` 与 4 个信号连接、QString 拷贝及对象分配上。
 - 结论：已全部回退（`modinforegular.h/.cpp` 恢复，逐文件哈希与 mo2-mod `5526c0b` 一致）。回退后重编并 sanity：`create 49ms`、`DirectoryRefresher::refresh() 298ms（scan 107.4 / tree 98.9 / steal+bsa 60.2，0 bad lines）`、`bad=0`（该轮 plugins 175ms 为新 exe 冷启动波动，此前 5 轮为 43–53ms）。
 - 状态：无新代码提交；zip58（149,065,763 B，mo2core `b01b303` + mo2-mod `5526c0b` + installer_fomod_csharp `6b3d9f0`）保持有效。清理：qtprobe → `qtprobe_create_meta`，日志 → `install_logs_final19`，`mod_meta_cache.dat` 归 `cache_backup`。
+
+### 阶段 6 更新 58：首帧后 300ms 的列宽校准卡顿消除（74ms → 10–11ms）（2026-12-27 下午）
+
+- 背景：首帧后约 300ms 的延迟列宽校准（`deferred column widths computed`）实测 **74ms**：回调内才启动 4 个冲突预热线程（`getConflictFlags()` 惰性计算 778 个 mod 的冲突标志），与主线程宽度扫描同时抢跑，形成启动后约 0.7s 的一次明显 UI 卡顿。
+- 改动（mo2-mod `58eb010`，`mainwindow.h/.cpp` +52/-27）：
+  - 新增成员 `m_ConflictWarmers` 与 `startConflictWarm()/joinConflictWarmers()`：4 个 worker 线程按共享原子索引遍历 778 个 mod 调用 `getConflictFlags()`（线程只捕获 `shared_ptr<atomic>` 与 modCount，不捕获 MainWindow）。
+  - 在 `directoryStructureReady` 的 0ms 定时器回调（与 VFS 预建同一回调）最开始调用 `startConflictWarm()`，让冲突预热在刷新结束瞬间启动（比原来提前约 100ms，且 VFS 预建开始抢占前先铺开）。
+  - 延迟列宽回调改为复用同一批线程（若未启动则兜底启动），宽度计算结束后 `joinConflictWarmers()`；`cleanup()` 开头也先 join，避免关闭窗口时线程悬空。
+- 实测（5 轮 GUI 探针）：`deferred column widths computed in` **26 / 10 / 44 / 11 / 11 ms**（基线 74ms），多数轮 10–11ms；耗时点距首帧 `sincePaint` 327/315/344/311/312ms（基线 374ms）；列宽逐项一致 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[322,40,53,74]`；`bad=0`。
+- CLI VFS 回归：`MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`。
+- zip 重打（13:18:27，142.5 MB，149,066,356 B；含 `58eb010` 版 `ModOrganizer.exe`、`mo2core.dll` `b01b303`、`installer_fomod_csharp.dll` `6b3d9f0`）：`test_zip59` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.46s。
+- 提交：mo2-mod `58eb010`；workspace 同步本报告。清理：`qtprobe` → `qtprobe_conflict_warm`，日志 → `install_logs_final20`，`test_zip58.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest59`、`dist\_old_staging_v6_131816` 入回收站。
