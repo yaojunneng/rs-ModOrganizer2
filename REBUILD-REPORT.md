@@ -642,3 +642,16 @@
 - 其他回退/调查：①`plugin_python site_import=0` 仅省约 3ms 且有兼容性风险，已还原（runner.dll 10:41:54，源码干净）。②字体预热移到 MOApplication 构造函数无收益（~2ms 差），回退。③`QImage::load(path,"PNG")` 显式格式实测只是首次调用预热假象（首次 ~16ms、第二次 ~10ms，两种格式像素一致），无收益，回退。④图标探针：`ExtractIconExW` 仅 0.5–0.7ms/个，`refreshExecutablesList` 的 4.9ms 主要是首次 QComboBox/样式开销。⑤VFS 校验签名细分：prep 0ms / enum 91ms（含哈希）/ sig 0ms，无额外 28ms 开销。
 - zip 重打（11:09:53，142.1 MB，149,053,561 B；`ModOrganizer.exe` 11:08:05）：`test_zip45` 全新解压（干净无 splash 实例）两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 3.9s（新 exe Defender 扫描）/ 热启动 0.71s（系统负载波动）。
 - 提交：mo2-mod `fccf80a`（回退提前解码 + custom overwrite 预建）；workspace 报告同步。清理：`ziptest45` 与 `dist\_old_staging_*` 移入回收站，`test_zip44.ps1` 与临时探针归档，`qtprobe` 清空。
+### 阶段 6 更新 43：VFS 内容签名瘦身（Launch 校验复用 115–116ms → ~107ms）（2026-12-27 上午）
+
+- 背景：VFS 预建复用的校验耗时 115–116ms（安静 Load ~15%），其中签名枚举约 91–115ms。原 `batchHashEntry` 对每个条目逐字节哈希 `nameU8` + 完整 `linkTarget`（~80B）+ `inverseDest`（exe/dll），200k 条目约 16MB 字节被哈希；但 `linkTarget`/`inverseDest` 完全由请求根路径与父目录名称链确定，且 `UsvfsConnector` 另行逐项比较完整映射列表，重复哈希路径是冗余的。
+- 改动（usvfs `d4fcf24`，`usvfs.cpp` +10/-6）：
+  - `enumerateBatchRequest` 在枚举前把请求的 `source/dest/flags` 一次性并入该请求 128-bit 哈希种子（大小已含，不依赖空终止）；
+  - `batchHashEntry` 只哈希 `nameU8`、`parentSlot`、`isDir/inverse` 标志与条目分隔符；条目数量/结构/父链/名称变化仍被 128-bit 签名检测。
+- 实测（V3test，`MO2_VFS_PREBUILD_TEST_MS=1200`，Load ~15%）：
+  - 改前校验复用 115 / 116ms；改后 **102 / 114 / 107ms**（典型 ~107ms，省约 5–10ms）。
+  - 预建（batch 构建）同步受益：`VFS mappings updated (prebuild)` 554–578 → **531–533ms**。
+  - 内容变化测试：预建 525ms 完成后向 `overwrite` 写入测试文件 → Launch 校验不一致触发完整重建（802ms），`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`；测试文件已移出。
+  - CLI 正常/复用均 `MO2_EXIT=0`、`OPEN_OK`。
+- zip 重打（11:12:41，142.1 MB，149,053,635 B；`ModOrganizer.exe` 11:08:05 安全版、`usvfs_x64.dll` 11:10 新签名）：`test_zip46` 全新解压干净实例两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.78s / 热启动 0.47s（100ms 轮询）。
+- 提交：usvfs `d4fcf24`；workspace 报告与 `patches/usvfs/src/usvfs_dll/usvfs.cpp` 同步。清理：`ziptest46` 与旧 staging 入回收站，`test_zip45.ps1` 归档，日志归档，`qtprobe` 清空。

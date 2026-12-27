@@ -1056,18 +1056,15 @@ static inline void batchHashU32(unsigned long long &lo, unsigned long long &hi,
 static inline void batchHashEntry(unsigned long long &lo, unsigned long long &hi,
                                   const BatchLinkEntry &e)
 {
+  // linkTarget / inverseDest are fully determined by the request root paths
+  // (hashed once per request) plus the parent-name chain, so hashing the name,
+  // parent slot and flags is enough to detect any entry change.
   batchHashU32(lo, hi, static_cast<unsigned int>(e.nameU8.size()));
   batchHashBytes(lo, hi, e.nameU8.data(), e.nameU8.size());
-  batchHashU32(lo, hi, static_cast<unsigned int>(e.linkTarget.size()));
-  batchHashBytes(lo, hi, e.linkTarget.data(), e.linkTarget.size());
   batchHashU32(lo, hi, e.parentSlot);
   const unsigned char flags =
       static_cast<unsigned char>((e.isDir ? 1 : 0) | (e.inverse ? 2 : 0));
   batchHashBytes(lo, hi, &flags, 1);
-  if (e.inverse) {
-    batchHashU32(lo, hi, static_cast<unsigned int>(e.inverseDest.size()));
-    batchHashBytes(lo, hi, e.inverseDest.data(), e.inverseDest.size());
-  }
   const unsigned char endMarker = 0x7F;
   batchHashBytes(lo, hi, &endMarker, 1);
 }
@@ -1189,6 +1186,13 @@ static void enumerateBatchRequest(BatchRequestData &req,
   req.hashLo = kBatchHashSeedLo;
   req.hashHi = kBatchHashSeedHi;
   req.entries.clear();
+  batchHashU32(req.hashLo, req.hashHi, static_cast<unsigned int>(req.source.size()));
+  batchHashBytes(req.hashLo, req.hashHi, req.source.data(),
+                 req.source.size() * sizeof(wchar_t));
+  batchHashU32(req.hashLo, req.hashHi, static_cast<unsigned int>(req.dest.size()));
+  batchHashBytes(req.hashLo, req.hashHi, req.dest.data(),
+                 req.dest.size() * sizeof(wchar_t));
+  batchHashU32(req.hashLo, req.hashHi, req.flags);
   std::wstring findDir = req.source;
   if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
     findDir = LR"(\\?\)" + findDir;
