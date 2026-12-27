@@ -766,3 +766,12 @@
   - 应用内 `MO2CORE_TRACE_FILE` 3 轮：binary export total **122.6 / 150.7 / 124.6ms**（build_tree 107.9/132.4/107.8，serialize 6.0/7.2/7.2，drop 8.7/11.2/9.6）；walk 66.2 / 70.8 / 69.4ms；merge 35.6 / 46.4 / 28.8ms；探针 `scan 123.3 / 151.4 / 125.3ms`、`DirectoryRefresher::refresh()` 369 / 374 / 369ms、`steal+bsa` 75–83ms。
 - zip 重打（12:41:18，142.5 MB，149,066,754 B；含 `f743fa9` 版 `mo2core.dll` 352,768 B）：`test_zip55` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.54s。
 - 提交：rust-mo2 `f743fa9`（更新 48–50 依次为 `fffa00d`/`a8e60f7`/`e260023`）；workspace 同步本报告。清理：`qtprobe` 归档 `qtprobe_rust_dispname`；日志归档 `install_logs_final13`；`test_zip54.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest55`、`dist\_old_staging_v6_124107`、`rust-mo2/target` 入回收站；临时 `oldrust3` worktree 移除。
+
+### 阶段 6 更新 52：BSA 阶段测量与调度实验（负结果，已回退；决定不迁 Rust 解析）（2026-12-27 中午）
+
+- 目的：评估剩余最大 C++ 块 `steal+bsa`（约 69–83ms）是否适合“用 Rust 重写最慢部分”。
+- 临时插桩（已全部回退）测量：`steal 0.1ms`；BSA 段墙钟约 59–69ms；239 个归档作业的总 CPU 时间中 **解析 82.2ms、插入 166.8ms**。最大作业：`unofficial skyrim special edition patch.bsa`（fileCount 6607：parse 11 + insert 20ms）、`NaughtyVoices.bsa` 24ms、`PC Head Tracking - MCM.bsa` 18ms、`Grass Cache.bsa` 17ms 等；BSA 头部偏移 20 确认是 fileCount（USSEP=6607）。
+- 并发分析：按 5ms 桶的平均并发仅 2.2–7.6（均值约 4.2/10 线程），慢作业几乎同时在尾部（20.153–20.167）结束。
+- 实验：按 BSA 头部 fileCount 降序做 LPT 调度（预读 239 个头约 24 字节），3 轮探针 `steal+bsa` 71.1 / 72.0 / 75.8ms（改前 68.8ms），**无改善**，已回退。判断实际瓶颈为并行插入的共享目录锁竞争/归档元数据随机读取，而非作业调度。
+- 结论：BSA 解析只占总 CPU 约 1/3（82ms vs 插入 167ms），用 Rust 重写解析器收益有限且需严格兼容 BSA 语义/风险高，不纳入下一步。剩余刷新慢点主要是 C++ 目录树插入（loose `lines` ~100–115ms 与 BSA 插入 ~167ms CPU）与 Rust walk ~70ms。
+- 收尾校验：回退后重编 organizer 探针 `185408 files, 0 bad lines, DirectoryRefresher::refresh() 341ms`；构建源码与 mo2-mod `4c17694` 逐文件哈希一致；`mo2core` 仍为 `f743fa9`；zip55（149,066,754 B）保持有效无需重打。清理：`qtprobe` → archive `qtprobe_bsa_probe`，日志 → `install_logs_final14`，`mod_meta_cache.dat` 归 `cache_backup`。
