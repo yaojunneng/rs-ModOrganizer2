@@ -547,3 +547,15 @@
 - 正确性：三轮 `run_vfstest.ps1` 全过（V3test 虚拟路径读回 mod 源文件前 16 字节，mod 源文件物理 Data 不存在）；覆盖顺序与 `usvfsVirtualLinkDirectoriesStatic` 原顺序一致（同一请求顺序、同一 `overwriteDirs` 语义）；USVFS 构建 `BUILD_EXIT=0`、organizer `DEP_OK`；GUI 启动探针无回归（`updateFromDisc create 52ms / updateFromDisc 59ms / OrganizerCore setup 70ms / splash 51ms / MainWindow setup 222ms`，刷新 185,408 文件 357.4ms）。
 - 同步：usvfs 本地提交 `d7c4be2`；mo2-mod `1543a6a`；`patches/usvfs/src/shared/directory_tree.h`、`tree_container.h`、`src/usvfs_dll/usvfs.cpp` 已同步。
 - zip 重打（09:17:35，142.1 MB，149,047,368 B）：`test_zip35` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，`titleAt` 2.01s（首次冷启动）/ **0.55s**（热）；zip 内 `usvfs_x64.dll` 为 09:14:33 新构建（1,978,368 B），无 `mod_meta_cache`。
+### 阶段 6 更新 33：后台预热 QMimeDatabase，setupUi 147ms → 22ms（2026-12-27 清晨）
+
+- 背景：MIME 预热前 `MainWindow ctor setupUi` 占 129–148ms，是启动链路最大单块。给生成的 `ui_mainwindow.h` 临时加分步计时（测完已用备份还原，源码与 mo2-mod 一致）定位到唯一热点：`actionAdd_Profile` 的 `icon2.addFile(":/MO/gui/profiles", ...)` 单次 **107–112ms**；前一行 `icon1.addFile(":/MO/gui/resources/system-installer.png")` 仅 0.3–0.4ms，其余 40+ 个图标合计约 20ms。
+- 根因（Qt 6.7.1 `qtbase/src/gui/image/qicon.cpp` `QIcon::addFile`）：当图标`d`为空且路径**无扩展名**时，执行 `QMimeDatabase().mimeTypeForFile(info).preferredSuffix()` 按内容嗅探类型；`:/MO/gui/profiles` 是无扩展名 qrc 别名（实际为 32×32 PNG，`resources/contact-new.png`），首次调用会加载共享 MIME 数据库。独立探针（`qtprobe/iconprobe2/3`）：带 `.png` 扩展名首次 `addFile` 1.5ms（但 `QImageReader` 首次仍加载 imageformats 插件约 11ms），无扩展名首次 `mimeTypeForFile` **72.6–72.7ms**、随后 `addFile` 6.9–7.3ms；无扩展名直接 `addFile` 77.0ms。`QMimeDatabase` 为进程级 `staticQMimeDatabase()` 单例且全部操作持 `QMutex`（线程安全）。
+- 改动（mo2-mod `da0e399`，`moapplication.h/.cpp`，+19 行）：`MOApplication` 新增 `std::thread m_MimeWarm`；`setup()` 读完设置/启动 meta 缓存与字体预热后起后台线程执行 `QMimeDatabase db; db.mimeTypeForFile(QFileInfo(":/MO/gui/profiles"))`（与插件加载、OrganizerCore setup 并行），析构时 join；保留 `MO2_NO_MIMEWARM` 开关用于 A/B。
+- A/B 实测（V3test 热缓存探针，交替）：
+  - 开启预热（3 轮）：`mime warm-up finished: image/png (png)` 在进入 MainWindow 前完成；`MainWindow ctor setupUi` **22 / 23 / 23ms**（原 129–148ms）；`doOneRun() MainWindow setup` **131 / 131 / 127ms**（原 222 / 232 / 243ms）；`plugins` 120–156ms（含背景线程竞争，关闭预热为 117–123ms）、`OrganizerCore setup` 68–72ms、`splash` 48–50ms。`window show` 因提前 100ms 进入 show、与后台 Rust 刷新线程重叠，单轮 38–67ms 有波动，整体净省约 90–100ms。
+  - 关闭预热（`MO2_NO_MIMEWARM=1`，2 轮）：`setupUi` 148 / 129ms；`MainWindow setup` 245 / 204ms。
+- 复核：`allowListResize widths` 基线不变（`modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[322,40,53,74]`），`deferred column widths computed in 16 ms`，`bad_lines=0`；`measure_startup.ps1` 输出 RUST `titleAt` 0.60 / 0.55s（C++ 对照 0.60 / 0.57s）；`test_zip36` 内用 20ms 轮询（原 100ms 轮询会把结果量化到 0.55s 档）三轮热启动 `titleAt` **0.451 / 0.459 / 0.459s**。
+- 临时探针与备份：`ui_mainwindow.h` 计时标记已还原（`__mark` 检查为 false）；`qtprobe/iconprobe2.cpp/.exe`、`iconprobe3.cpp/.exe`、`uic_marks.txt` 仅留在 qtprobe。
+- zip 重打（09:32:24，142.1 MB，149,048,408 B；`ModOrganizer.exe` 09:27:38）：`test_zip36` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，`titleAt` 1.89s（首次冷启动）/ 0.55s（热，100ms 轮询）；随后 20ms 轮询复测 0.451/0.459/0.459s。
+- 提交：mo2-mod `da0e399`；workspace 报告同步。
