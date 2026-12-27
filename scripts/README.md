@@ -48,6 +48,7 @@ $env:MO2_QT_ROOT    = 'E:\Modding\_deps\qt-6.7.1\6.7.1\msvc2019_64'
 - `run_env_diff.ps1`：M-08a 命令行拆分 C++/Rust 双跑对拍 + 7 样本自检（`MO2_ENV_RUST=compare`，期望 `ENV_DIFF_PASS`）。
 - `commit_proof.py`：可提交证明校验器（`--proof docs/proofs/<id>.json`，规则见 `AGENTS.md`），缺项即 `PROOF_BLOCKED`（退出码 1）。
 - `release_gate.ps1`：发布门禁一键脚本（构建根卫生、cargo test、差分基线、meta/env 双跑、Rust/C++ 启动探针、CLI VFS + dirprobe），输出报告到 `<BuildRoot>\diff\release_gate_*.txt`。
+- `run_skse_smoke.ps1`：L4 手工验证辅助（需设 `MO2_LOCAL_ROOT` / `MO2_SKSE_LOADER`；默认连开 5 次 SKSE，监控新崩溃转储并输出 `SKSE_SMOKE_PASS/FAIL` 报告）。不修改任何 mod/ini/存档。
 
 ## 注意
 
