@@ -10,8 +10,8 @@
 
 ## 发行版本
 
-- **测试包 `v2.5.2-rs-beta.3`（预发行，推荐）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.3) · [发行说明](docs/releases/v2.5.2-rs-beta.3.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,067,149 B）；新增轻量后台驻留（游戏运行时降优先级 + 修剪工作集到约 30 MB 级，不自动最小化），含 beta.2 的 USVFS 跨进程崩溃修复。
-- **`v2.5.2-rs-beta.2`（预发行）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.2) · [发行说明](docs/releases/v2.5.2-rs-beta.2.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B）；修复 USVFS 共享内存节点名跨进程失效导致的游戏内启动崩溃（不含后台驻留）。
+- **修复版测试包 `v2.5.2-rs-beta.2`（预发行，推荐）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.2) · [发行说明](docs/releases/v2.5.2-rs-beta.2.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B）；修复 USVFS 共享内存节点名跨进程失效导致的游戏内启动崩溃。
+- **`v2.5.2-rs-beta.3`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.3) · [发行说明](docs/releases/v2.5.2-rs-beta.3.md) —— 已知问题：实验性“轻量后台驻留”会在部分启动中导致游戏加载期崩溃（`NiSourceTexture` 纯虚调用），请勿使用，改用 beta.2。
 - **`v2.5.2-rs-beta.1`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 已知问题：游戏内 SKSE/SkyrimSE 枚举目录会崩溃，请勿使用，改用 beta.2。
 
 ## 仓库结构
@@ -83,7 +83,6 @@
 | `MO2_RUST_REFRESHER=0` | 强制回退原 C++ 目录刷新（缺省或为 1 时优先 Rust 后端，`mo2core.dll` 缺失/失败自动回退） |
 | `MO2_NO_PYPREINIT` | 关闭 Python 提前初始化（回退为 Python Proxy 加载时在主线程初始化） |
 | `MO2_NO_CLRWARM` | 关闭 C# Fomod 插件 CLR 后台预热 |
-| `MO2_NO_BACKGROUND_ON_RUN`（或 `MO2_BACKGROUND_ON_RUN=0`） | 关闭实验性“游戏运行时 MO2 轻量后台”模式（默认开启：进程优先级降为 Below Normal 并修剪工作集以降低内存占用，不最小化窗口，游戏退出后恢复优先级） |
 | `MO2_NO_FONTWARM` / `MO2_NO_MIMEWARM` / `MO2_NO_SPLASH_WARM` | 关闭对应的后台预热线程（调试用） |
 | `MO2_EVENTPROF` | 开启 `show()` 期间按事件类型的耗时统计日志（诊断用） |
 | `MO2_VFS_PREBUILD_TEST_MS` | CLI 测试钩子：`beforeRun` 先触发 VFS 预建并等待指定毫秒，用于验证复用校验路径 |
@@ -122,7 +121,6 @@ powershell -File scripts\test\run_vfstest.ps1        # CLI VFS 重定向验证�
 - **VFS（USVFS）**：目录树构建改为批量枚举 + 按请求顺序插入（保持覆盖语义）；节点数据移动构造、节点名只存一份、相对句柄枚举；128-bit 内容签名（只哈希请求根 + 条目名/父槽/标志，校验与构建签名一致）；仅哈希枚举校验路径（栈缓冲 UTF-16→UTF-8，不分配字符串）；树修改代次递增（任何增删/扩容都会使缓存失效）。空闲时在后台预建映射，Launch 时 57–59ms 校验复用，内容变化则完整重建。
 - **启动/插件**：`splash.png` 在 `QApplication` 构造前由 worker 通过纯 COM/WIC 提前解码（不碰 Qt API，避免 Qt 初始化竞态），`setup()` 立即显示轻量 QLabel splash；Python 代理预初始化在 settings 读取前于 worker 完成解释器+导入；C# Fomod 插件 CLR 后台预热；PyQt6/Python 插件延迟导入；`MainWindow` 构造到首帧期间主线程临时 `ABOVE_NORMAL`；`QPluginLoader` 静态插件的 NXM handler 注册延后；WebEngine/诊断/版本检查延后或按需创建。
 - **首帧体验**：列宽冻结为占位宽度，首帧绘制后计算精确列宽；`directoryStructureReady` 立即在后台预热 778 个 mod 的冲突标志（列宽校准 74ms → 10–11ms）；字体/MIME/meta 缓存后台预热；减少 `show()` 内布局/尺寸计算。
-- **轻量后台驻留（实验性，默认开启）**：启动游戏后把 MO2 进程优先级降为 `BELOW_NORMAL` 并调用 `SetProcessWorkingSetSize(-1,-1)` 修剪工作集（任务管理器内存可降到约 30 MB 量级），游戏退出后恢复原优先级；不最小化窗口（实测启动时最小化会在部分场景导致游戏加载期崩溃，而降优先级+修剪工作集连续两次启动正常）。`MO2_NO_BACKGROUND_ON_RUN=1` 可关闭。
 
 ## 已知限制与未验证项
 

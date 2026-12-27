@@ -923,4 +923,10 @@
 - 打包：将最终 `ModOrganizer.exe`（SHA256 `34507527C67AA6083D6D99955C15FDFBFCE426DD98BE04C26C53796A09EAC1F9`，含 trim+priority、不最小化）与修复版 `usvfs_x64.dll`（`3BDA735C...`）重新打为 `MO2-2.5.2-Rust-Portable.zip`：149,067,149 B，SHA256 `7E18A482EBA925C7127047E42D57CB4BD725CF2F57179F5D2AC5ABF0BFDC6BDC`。
 - 验证：全新解压到 `ziptest_beta3` 两轮启动 `alive=True`、`bad_lines=0`（就绪 4.08 s / 0.79 s）；zip 内 exe/usvfs 哈希与构建产物一致。
 - 文档：新增 `docs/releases/v2.5.2-rs-beta.3.md`，README“发行版本”将 beta.3 标为推荐、beta.2 保留、beta.1 已废弃。
-- 发行：打附注标签 `v2.5.2-rs-beta.3` 并创建 GitHub Pre-release，上传 zip 资产；保持 beta.2 不动。</
+- 发行：打附注标签 `v2.5.2-rs-beta.3` 并创建 GitHub Pre-release，上传 zip 资产；保持 beta.2 不动。
+
+### 阶段 6 更新 68：v2.5.2-rs-beta.3 后期崩溃，再次回退后台驻留功能（2026-12-27 下午）
+
+- 复测：最终“trim+priority、不最小化”构建在 15:07 又出现一次加载期自动崩溃（Dump Diver `DumpDiver_Skyrim_20261227_150729_Crash`：`0x40000015` pure virtual call at `NiSourceTexture::__vecDtor`，`exit`/`execute_onexit_table` 路径，无 usvfs；崩溃时 PGLite 正完成 mesh/texture 分类）。同一逻辑此前在 14:56 同一 MO2 会话曾连续两次正常，说明该崩溃是概率性触发，trim+priority 也不能保证稳定。
+- 处理：再次移除后台驻留功能（`processrunner.cpp` 回到 `f5642ad` 状态，README/ARCHITECTURE 去掉相关说明/环境变量），本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 换回稳定的 beta.2 版本（SHA256 `7BE71B20...`）。
+- 发行状态：将 `v2.5.2-rs-beta.3` 标记为已废弃（GitHub Release 说明顶部加警告、README 改为推荐 beta.2、`docs/releases/v2.5.2-rs-beta.3.md` 加废弃提示）；beta.3 的源码快照与 zip 保留但不再推荐。后台驻留（降内存/CPU）实验到此停止，后续若要再做需先定位该概率性崩溃根因（疑似与 PGLite/CommunityShaders 启动时序或 MO2 进程资源状态改变有关）。</
