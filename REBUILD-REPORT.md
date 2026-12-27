@@ -609,3 +609,10 @@
 - 实测（V3test GUI 探针）：`directory refreshed, finishing up`（40.664）→ `Updating VFS mappings...`（40.810，+146ms；此前 +319ms）→ `VFS mappings updated (prebuild), linked 518 dirs and 5 files in 617ms`（41.428）；预建完成距首帧 40.418 为 **1.01s**（此前 1.28s）；`MainWindow setup 136ms`、`bad_lines=0`、列宽基线不变。
 - zip 重打（10:22:22，142.1 MB，149,053,049 B；`ModOrganizer.exe` 10:21:21）：`test_zip40` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.98s / 热启动 0.54s（100ms 轮询）。
 - 提交：mo2-mod `6674287`；workspace 报告同步。
+### 阶段 6 更新 39：后台预热线程先于提前 splash 启动（2026-12-27 上午）
+
+- 背景：更新 35 把 splash 提前到 `setup()` 读完设置后显示，但当时 `meta 缓存 / 字体 / MIME` 三个预热线程排在 splash 的 show+activate（~50ms）之后才启动，字体预热因此延后 ~50ms，仍与 `OrganizerCore setup` 重叠。
+- 改动（mo2-mod `bcc23c2`，`moapplication.cpp` 代码块重排，+17/-17）：把提前 splash 块移到 `startMetaIniCacheLoad / font warm / mime warm` 启动之后、旧的 splash 预解码块之前；三个后台线程与 splash 的 ~50ms show/activate 并行。非便携 dataPath 的路径匹配条件不变（仍走原预解码/run 内显示路径）。
+- 实测（V3test 探针，第二轮正常启动）：`splash@~79ms`（settings 79ms）、`mime warm-up finished` 在插件早期完成、`font warm-up finished` 在插件结束前 ~24ms 完成（不再进入 OrganizerCore setup）；`plugins 123ms`、`updateFromDisc create 51ms`、`MainWindow setup 121ms`、**首个首帧距日志起点 439ms**（此前同负载 475ms）；`bad_lines=0`、列宽基线 `[263,120,80,0,64,0,0,159,0,53,0]` 不变。新建 exe 首轮仍受 Defender 冷扫描影响（firstPaint 659ms）。
+- zip 重打（10:25:31，142.1 MB，149,053,156 B；`ModOrganizer.exe` 10:24:22）：`test_zip41` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.88s / 热启动 0.47s（100ms 轮询）。
+- 提交：mo2-mod `bcc23c2`；workspace 报告同步。
