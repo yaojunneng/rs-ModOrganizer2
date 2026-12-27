@@ -1,8 +1,9 @@
 use crate::manifest::Origin;
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Mutex;
@@ -20,7 +21,7 @@ const INLINE_DISP: usize = 22;
 /// stored inline, avoiding a heap allocation for almost every file.
 pub(crate) enum DispName {
     Inline { len: u8, buf: [u8; INLINE_DISP] },
-    Heap(String),
+    Heap(InlinePath),
 }
 
 impl DispName {
@@ -32,13 +33,20 @@ impl DispName {
             buf[..b.len()].copy_from_slice(b);
             DispName::Inline { len: b.len() as u8, buf }
         } else {
-            DispName::Heap(name.to_string())
+            DispName::Heap(InlinePath::from_str(name))
         }
     }
 
     #[inline]
-    fn heap(s: String) -> Self {
-        DispName::Heap(s)
+    fn from_path(p: InlinePath) -> Self {
+        let b = p.as_str().as_bytes();
+        if b.len() <= INLINE_DISP {
+            let mut buf = [0u8; INLINE_DISP];
+            buf[..b.len()].copy_from_slice(b);
+            DispName::Inline { len: b.len() as u8, buf }
+        } else {
+            DispName::Heap(p)
+        }
     }
 
     #[inline]
@@ -48,14 +56,112 @@ impl DispName {
                 // built from valid UTF-8 file names only
                 unsafe { std::str::from_utf8_unchecked(&buf[..*len as usize]) }
             }
-            DispName::Heap(s) => s.as_str(),
+            DispName::Heap(p) => p.as_str(),
         }
+    }
+}
+
+/// Lowercase relative path with inline storage for the common case. Walks
+/// emit ~207k entries per refresh; putting the path inline avoids 207k heap
+/// allocations in walk and another 188k when building the merge map keys.
+const INLINE_LC: usize = 48;
+
+#[derive(Clone)]
+pub(crate) enum InlinePath {
+    Inline { len: u8, buf: [u8; INLINE_LC] },
+    Heap(String),
+}
+
+impl InlinePath {
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            InlinePath::Inline { len, buf } => {
+                // built from valid UTF-8 path components only
+                unsafe { std::str::from_utf8_unchecked(&buf[..*len as usize]) }
+            }
+            InlinePath::Heap(s) => s.as_str(),
+        }
+    }
+
+    #[inline]
+    fn from_str(s: &str) -> Self {
+        let b = s.as_bytes();
+        if b.len() <= INLINE_LC {
+            let mut buf = [0u8; INLINE_LC];
+            buf[..b.len()].copy_from_slice(b);
+            InlinePath::Inline { len: b.len() as u8, buf }
+        } else {
+            InlinePath::Heap(s.to_string())
+        }
+    }
+
+    /// Build `prefix + lowercased(name)` in one pass with no intermediate String.
+    #[inline]
+    fn from_ascii(prefix: &str, units: &[u16], lower: bool) -> Self {
+        let need = prefix.len() + units.len();
+        if need <= INLINE_LC {
+            let mut buf = [0u8; INLINE_LC];
+            buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            for (i, &u) in units.iter().enumerate() {
+                let c = u as u8;
+                buf[prefix.len() + i] = if lower { c.to_ascii_lowercase() } else { c };
+            }
+            InlinePath::Inline { len: need as u8, buf }
+        } else {
+            let mut s = String::with_capacity(need);
+            s.push_str(prefix);
+            for &u in units {
+                let c = u as u8;
+                s.push(if lower { c.to_ascii_lowercase() } else { c } as char);
+            }
+            InlinePath::Heap(s)
+        }
+    }
+
+    #[inline]
+    fn from_parts(prefix: &str, suffix: &str) -> Self {
+        let need = prefix.len() + suffix.len();
+        if need <= INLINE_LC {
+            let mut buf = [0u8; INLINE_LC];
+            buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            buf[prefix.len()..need].copy_from_slice(suffix.as_bytes());
+            InlinePath::Inline { len: need as u8, buf }
+        } else {
+            let mut s = String::with_capacity(need);
+            s.push_str(prefix);
+            s.push_str(suffix);
+            InlinePath::Heap(s)
+        }
+    }
+}
+
+impl Hash for InlinePath {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl PartialEq for InlinePath {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for InlinePath {}
+
+impl Borrow<str> for InlinePath {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
 pub(crate) struct RawEntry {
     /// lowercase relative path, '/' separated
-    pub lc: String,
+    pub lc: InlinePath,
     /// display info: full original-case path for directories, original-case
     /// file name for files
     pub disp: DispName,
@@ -83,7 +189,7 @@ pub struct FileNode {
 /// allocations during the merge and frees them with the map.
 #[derive(Default)]
 pub struct FileShard {
-    pub files: FastMap<String, FileNode>,
+    pub files: FastMap<InlinePath, FileNode>,
     pub arena: Vec<u8>,
 }
 
@@ -233,7 +339,7 @@ pub(crate) struct WalkCtx {
     pub skipped: u64,
 }
 
-fn walk_dir(ctx: &mut WalkCtx, fs_dir: &Path, lc_prefix: &str, disp_prefix: &str) {
+fn walk_dir(ctx: &mut WalkCtx, fs_dir: &Path, lc_prefix: &InlinePath, disp_prefix: &InlinePath) {
     let rd = match std::fs::read_dir(fs_dir) {
         Ok(r) => r,
         Err(_) => return,
@@ -257,9 +363,7 @@ fn walk_dir(ctx: &mut WalkCtx, fs_dir: &Path, lc_prefix: &str, disp_prefix: &str
             subdirs.push((name.to_string(), lc, ent.path()));
         } else if ft.is_file() {
             let lc = name.to_lowercase();
-            let mut lc_path = String::with_capacity(lc_prefix.len() + lc.len());
-            lc_path.push_str(lc_prefix);
-            lc_path.push_str(&lc);
+            let lc_path = InlinePath::from_parts(lc_prefix.as_str(), &lc);
             ctx.out.push(RawEntry {
                 lc: lc_path,
                 disp: DispName::from_name(name),
@@ -271,15 +375,15 @@ fn walk_dir(ctx: &mut WalkCtx, fs_dir: &Path, lc_prefix: &str, disp_prefix: &str
         }
     }
     for (name, lc, path) in subdirs {
-        let dir_lc = format!("{}{}", lc_prefix, lc);
-        let dir_disp = format!("{}{}", disp_prefix, name);
+        let dir_lc = InlinePath::from_parts(lc_prefix.as_str(), &lc);
+        let dir_disp = InlinePath::from_parts(disp_prefix.as_str(), &name);
         ctx.out.push(RawEntry {
             lc: dir_lc.clone(),
-            disp: DispName::heap(dir_disp.clone()),
+            disp: DispName::from_path(dir_disp.clone()),
             is_dir: true,
         });
-        let child_lc = format!("{}/", dir_lc);
-        let child_disp = format!("{}/", dir_disp);
+        let child_lc = InlinePath::from_parts(dir_lc.as_str(), "/");
+        let child_disp = InlinePath::from_parts(dir_disp.as_str(), "/");
         walk_dir(ctx, &path, &child_lc, &child_disp);
     }
 }
@@ -453,8 +557,8 @@ mod ntdll {
     pub unsafe fn walk_dir(
         dir_handle: Handle,
         depth: usize,
-        lc_prefix: &str,
-        disp_prefix: &str,
+        lc_prefix: &crate::scan::InlinePath,
+        disp_prefix: &crate::scan::InlinePath,
         out: &mut Vec<crate::scan::RawEntry>,
         skipped: &mut u64,
         bufs: &mut Vec<Vec<u64>>,
@@ -502,26 +606,14 @@ mod ntdll {
                         // fast path: build lowercase and display strings directly
                         // from the UTF-16 units without intermediate Strings
                         if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                            let mut dir_lc = String::with_capacity(lc_prefix.len() + units.len());
-                            dir_lc.push_str(lc_prefix);
-                            for &u in units {
-                                dir_lc.push((u as u8).to_ascii_lowercase() as char);
-                            }
-                            let mut dir_disp = String::with_capacity(disp_prefix.len() + units.len());
-                            dir_disp.push_str(disp_prefix);
-                            for &u in units {
-                                dir_disp.push(u as u8 as char);
-                            }
+                            let dir_lc = crate::scan::InlinePath::from_ascii(lc_prefix.as_str(), units, true);
+                            let dir_disp = crate::scan::InlinePath::from_ascii(disp_prefix.as_str(), units, false);
                             if let Some(child) = open_relative(dir_handle, units) {
-                                let mut child_lc = String::with_capacity(dir_lc.len() + 1);
-                                child_lc.push_str(&dir_lc);
-                                child_lc.push('/');
-                                let mut child_disp = String::with_capacity(dir_disp.len() + 1);
-                                child_disp.push_str(&dir_disp);
-                                child_disp.push('/');
+                                let child_lc = crate::scan::InlinePath::from_parts(dir_lc.as_str(), "/");
+                                let child_disp = crate::scan::InlinePath::from_parts(dir_disp.as_str(), "/");
                                 out.push(crate::scan::RawEntry {
                                     lc: dir_lc,
-                                    disp: crate::scan::DispName::heap(dir_disp),
+                                    disp: crate::scan::DispName::from_path(dir_disp),
                                     is_dir: true,
                                 });
                                 walk_dir(child, depth + 1, &child_lc, &child_disp, out, skipped, bufs);
@@ -529,16 +621,12 @@ mod ntdll {
                             } else {
                                 out.push(crate::scan::RawEntry {
                                     lc: dir_lc,
-                                    disp: crate::scan::DispName::heap(dir_disp),
+                                    disp: crate::scan::DispName::from_path(dir_disp),
                                     is_dir: true,
                                 });
                             }
                         } else {
-                            let mut lc_path = String::with_capacity(lc_prefix.len() + units.len());
-                            lc_path.push_str(lc_prefix);
-                            for &u in units {
-                                lc_path.push((u as u8).to_ascii_lowercase() as char);
-                            }
+                            let lc_path = crate::scan::InlinePath::from_ascii(lc_prefix.as_str(), units, true);
                             let disp = if units.len() <= crate::scan::INLINE_DISP {
                                 let mut buf = [0u8; crate::scan::INLINE_DISP];
                                 for (i, &u) in units.iter().enumerate() {
@@ -547,7 +635,7 @@ mod ntdll {
                                 crate::scan::DispName::Inline { len: units.len() as u8, buf }
                             } else {
                                 let s: String = units.iter().map(|&u| u as u8 as char).collect();
-                                crate::scan::DispName::heap(s)
+                                crate::scan::DispName::Heap(crate::scan::InlinePath::from_str(&s))
                             };
                             out.push(crate::scan::RawEntry { lc: lc_path, disp, is_dir: false });
                         }
@@ -556,23 +644,27 @@ mod ntdll {
                             Some(name) => {
                                 let lc = name.to_lowercase();
                                 if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                                    let dir_lc = format!("{}{}", lc_prefix, lc);
-                                    let dir_disp = format!("{}{}", disp_prefix, name);
-                                    out.push(crate::scan::RawEntry {
-                                        lc: dir_lc.clone(),
-                                        disp: crate::scan::DispName::heap(dir_disp.clone()),
-                                        is_dir: true,
-                                    });
+                                    let dir_lc = crate::scan::InlinePath::from_parts(lc_prefix.as_str(), &lc);
+                                    let dir_disp = crate::scan::InlinePath::from_parts(disp_prefix.as_str(), &name);
                                     if let Some(child) = open_relative(dir_handle, units) {
-                                        let child_lc = format!("{}/", dir_lc);
-                                        let child_disp = format!("{}/", dir_disp);
+                                        let child_lc = crate::scan::InlinePath::from_parts(dir_lc.as_str(), "/");
+                                        let child_disp = crate::scan::InlinePath::from_parts(dir_disp.as_str(), "/");
+                                        out.push(crate::scan::RawEntry {
+                                            lc: dir_lc,
+                                            disp: crate::scan::DispName::from_path(dir_disp),
+                                            is_dir: true,
+                                        });
                                         walk_dir(child, depth + 1, &child_lc, &child_disp, out, skipped, bufs);
                                         NtClose(child);
+                                    } else {
+                                        out.push(crate::scan::RawEntry {
+                                            lc: dir_lc,
+                                            disp: crate::scan::DispName::from_path(dir_disp),
+                                            is_dir: true,
+                                        });
                                     }
                                 } else {
-                                    let mut lc_path = String::with_capacity(lc_prefix.len() + lc.len());
-                                    lc_path.push_str(lc_prefix);
-                                    lc_path.push_str(&lc);
+                                    let lc_path = crate::scan::InlinePath::from_parts(lc_prefix.as_str(), &lc);
                                     out.push(crate::scan::RawEntry {
                                         lc: lc_path,
                                         disp: crate::scan::DispName::from_name(&name),
@@ -603,22 +695,23 @@ pub(crate) fn walk_origin(origin: &Origin, bufs: &mut Vec<Vec<u64>>) -> WalkCtx 
     if origin.path.as_os_str().is_empty() {
         return ctx;
     }
+    let empty = InlinePath::from_str("");
     #[cfg(windows)]
     {
         unsafe {
             if let Some(h) = ntdll::open_root(&origin.path) {
-                ntdll::walk_dir(h, 0, "", "", &mut ctx.out, &mut ctx.skipped, bufs);
+                ntdll::walk_dir(h, 0, &empty, &empty, &mut ctx.out, &mut ctx.skipped, bufs);
                 ntdll::NtClose(h);
                 return ctx;
             }
         }
         // NT open failed: fall back to the std walker
-        walk_dir(&mut ctx, &origin.path, "", "");
+        walk_dir(&mut ctx, &origin.path, &empty, &empty);
     }
     #[cfg(not(windows))]
     {
         let _ = bufs;
-        walk_dir(&mut ctx, &origin.path, "", "");
+        walk_dir(&mut ctx, &origin.path, &empty, &empty);
     }
     ctx
 }
@@ -756,7 +849,7 @@ fn append_display(
 }
 
 fn merge_bucket(entries: Vec<(u32, RawEntry)>, dir_disp: &FastMap<String, String>) -> FileShard {
-    let mut files: FastMap<String, FileNode> =
+    let mut files: FastMap<InlinePath, FileNode> =
         FastMap::with_capacity_and_hasher(entries.len() + entries.len() / 8, FxBuildHasher);
     let mut arena: Vec<u8> = Vec::with_capacity(entries.len() * 64);
     for (oi, e) in entries {
@@ -800,13 +893,13 @@ fn merge_walked(walked: &mut [WalkCtx], threads: usize) -> Vec<FileShard> {
         let oi = oi as u32;
         for e in ctx.out.drain(..) {
             if e.is_dir {
-                ensure_dir_display(&e.lc, e.disp.as_str(), &mut dir_disp);
+                ensure_dir_display(e.lc.as_str(), e.disp.as_str(), &mut dir_disp);
                 continue;
             }
             let s = if shard_count == 1 {
                 0
             } else {
-                (fnv1a(e.lc.as_bytes()) % shard_count as u64) as usize
+                (fnv1a(e.lc.as_str().as_bytes()) % shard_count as u64) as usize
             };
             buckets[s].push((oi, e));
         }
@@ -1212,6 +1305,7 @@ pub fn run_scan(origins: &[Origin], threads: usize) -> Result<ScanReport, String
     for shard in &shards {
     for (lc, node) in &shard.files {
         let primary = node.primary;
+        let lc = lc.as_str();
         let mut line = String::with_capacity(lc.len() * 2 + 64);
         line.push_str("F\t");
         line.push_str(lc);
@@ -1227,7 +1321,7 @@ pub fn run_scan(origins: &[Origin], threads: usize) -> Result<ScanReport, String
             }
             line.push_str(&origins[a as usize].name);
         }
-        flines.push((lc.as_str(), line));
+        flines.push((lc, line));
     }
     }
     flines.sort_by(|a, b| utf16_cmp(a.0, b.0));

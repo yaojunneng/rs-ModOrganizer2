@@ -1,0 +1,24 @@
+{
+  "change_id": "rust-scan-inline-path-20261228",
+  "date": "2026-12-28",
+  "risk_level": "L2",
+  "scope": "DirectoryRefresher Rust 侧优化：新增 48 字节内联路径 InlinePath（RawEntry.lc 与 merge map key 共用）、DispName::Heap(InlinePath) 与内联目录递归前缀，消除 walk 每条目 ~207k 次及目录递归 ~57k 次堆分配。walk 153.5→74.3ms、scan 213.3→128–133ms，刷新总耗时 ~387→300ms；输出逐字节不变。",
+  "files": ["rust/mo2core/src/scan.rs"],
+  "contract": {
+    "semantics": "InlinePath/DispName 仅改变内存布局，as_str() 返回与旧 String 完全相同的字节序列；Hash/Eq/Borrow<str> 委托给 str，merge 分桶与去重语义不变；Display 大小写与 cleanStructure 规则不变。",
+    "abi": ["mo2core_scan_manifest_binary / mo2core_scan_manifest_text ABI 与二进制格式不变"],
+    "rollback": "git 回滚本 commit；MO2_RUST_REFRESHER=0 可回退 C++ 目录刷新"
+  },
+  "gates": {
+    "cargo_test": {"cmd": "cargo test --release", "exit_code": 0, "evidence": "4 passed; 0 failed"},
+    "diff_baseline": {"cmd": "run_diff.ps1", "exit_code": 0, "evidence": "DIFF_PASS；text 8959E4D9…（30,909,759 B）、binary AFE1890E…（13,761,454 B）与黄金基线逐字节一致"},
+    "compare": {"cmd": "run_meta_diff.ps1 + run_env_diff.ps1", "exit_code": 0, "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"},
+    "release_gate": {"cmd": "release_gate.ps1", "exit_code": 0, "evidence": "GATE_AUTO_PASS 14/14", "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_044003.txt"}
+  },
+  "audit": {},
+  "known_risks": [
+    "性能举证明为构建根 V3test 3 轮实测（scan 130.0/127.9/127.6 ms，对比同数据改前 213.3 ms；walk 153.5→74.3 ms）；目录前缀内联的第二处改动仅额外 ~3ms，字节级对拍通过。",
+    "仅构建根验证；未部署用户本地便携（mo2core.dll 由 6E78BE84… 更新），未做真实 SKSE 长时运行。"
+  ],
+  "verdict": "PENDING"
+}
