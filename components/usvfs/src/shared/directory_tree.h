@@ -198,21 +198,33 @@ class DirectoryTree
 public:
   struct CILess
   {
+    typedef void is_transparent;
+
     template <typename U, typename V>
     bool operator() (const U &lhs, const V &rhs) const
     {
+      const char *lp = getCharPtr(lhs);
+      const char *rp = getCharPtr(rhs);
       const size_t lhsLength = getLength(lhs);
       const size_t rhsLength = getLength(rhs);
+      const size_t n = std::min(lhsLength, rhsLength);
 
-      const auto r = _strnicmp(
-        getCharPtr(lhs), getCharPtr(rhs),
-        std::min(lhsLength, rhsLength));
-
-      if (r == 0) {
-        return lhsLength < rhsLength;
+      // Fast ASCII case-insensitive compare; fall back to _strnicmp for any
+      // non-ASCII byte so locale-aware ordering stays identical.
+      for (size_t i = 0; i < n; ++i) {
+        const unsigned char a = static_cast<unsigned char>(lp[i]);
+        const unsigned char b = static_cast<unsigned char>(rp[i]);
+        if (a >= 0x80 || b >= 0x80) {
+          const int r = _strnicmp(lp, rp, n);
+          return r == 0 ? lhsLength < rhsLength : r < 0;
+        }
+        const unsigned char la = (a >= 'A' && a <= 'Z') ? (a + 32) : a;
+        const unsigned char lb = (b >= 'A' && b <= 'Z') ? (b + 32) : b;
+        if (la != lb) {
+          return la < lb;
+        }
       }
-
-      return (r < 0);
+      return lhsLength < rhsLength;
     }
 
   private:

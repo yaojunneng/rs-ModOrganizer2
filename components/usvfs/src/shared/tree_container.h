@@ -269,29 +269,33 @@ public:
     bumpGeneration();
     TreeT *base = parent.get().get();
     VoidAllocatorT alloc = allocator();
-    StringT key(name.begin(), name.end(), alloc);
-    auto res = base->m_Nodes.emplace(std::move(key), typename TreeT::NodePtrT());
-    if (res.second) {
-      try {
-        TreeT *node = createSubNode(alloc, name, flags, data);
-        typename TreeT::NodePtrT newNode = createSubPtr(node);
-        newNode->m_Self = typename TreeT::WeakPtrT(newNode);
-        newNode->m_Parent = parent;
-        newNode->m_NameRef = &res.first->first;
-        res.first->second = newNode;
-        return newNode;
-      } catch (...) {
-        base->m_Nodes.erase(res.first);
-        throw;
+    // Transparent lookup: avoids constructing a StringT key for existing nodes
+    // and gives emplace_hint an exact insertion position, halving comparisons.
+    const typename TreeT::CILess less;
+    auto hint = base->m_Nodes.lower_bound(name);
+    if (hint != base->m_Nodes.end() && !less(name, hint->first)) {
+      if (overwrite) {
+        auto &existing = hint->second;
+        existing->m_Data = createData<typename TreeT::DataT, T>(data, alloc);
+        existing->m_Flags = static_cast<usvfs::shared::TreeFlags>(flags);
+        return existing;
       }
+      return {};
     }
-    if (overwrite) {
-      auto &existing = res.first->second;
-      existing->m_Data = createData<typename TreeT::DataT, T>(data, alloc);
-      existing->m_Flags = static_cast<usvfs::shared::TreeFlags>(flags);
-      return existing;
+    StringT key(name.begin(), name.end(), alloc);
+    auto res = base->m_Nodes.emplace_hint(hint, std::move(key), typename TreeT::NodePtrT());
+    try {
+      TreeT *node = createSubNode(alloc, name, flags, data);
+      typename TreeT::NodePtrT newNode = createSubPtr(node);
+      newNode->m_Self = typename TreeT::WeakPtrT(newNode);
+      newNode->m_Parent = parent;
+      newNode->m_NameRef = &res->first;
+      res->second = newNode;
+      return newNode;
+    } catch (...) {
+      base->m_Nodes.erase(res);
+      throw;
     }
-    return {};
   }
 
   void getBuffer(void *&buffer, size_t &bufferSize) const
