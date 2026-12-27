@@ -51,7 +51,7 @@ template <typename T, typename U> T createData(
 
 template <typename T> T createDataEmpty(const VoidAllocatorT &allocator);
 
-template <typename T> void dataAssign(T &destination, const T &source);
+template <typename T> void dataAssign(T &destination, const T &source, const VoidAllocatorT &allocator);
 
 // crappy little workaround for fs::path iterating over path separators
 fs::path::iterator nextIter(

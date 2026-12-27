@@ -36,6 +36,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 // that they're not completely compatible
 #include <filesystem>
 #include <chrono>
+#include <cstdlib>
 #include <atomic>
 #include <thread>
 
@@ -1420,6 +1421,11 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
     return TRUE;
   }
 
+  const bool profileVfs = std::getenv("MO2_VFS_PROFILE") != nullptr;
+  const auto tProfileStart = std::chrono::steady_clock::now();
+  double addChildMs = 0.0;
+  size_t profileEntries = 0;
+
   try {
     std::vector<BatchRequestData> data(count);
     std::vector<size_t> parallelIndices;
@@ -1540,6 +1546,7 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
             continue;
           }
 
+          profileEntries += req.entries.size();
           std::vector<usvfs::RedirectionTree::NodePtrT> slots(req.entries.size() + 1);
           slots[0] = destNode;
           for (size_t j = 0; j < req.entries.size(); ++j) {
@@ -1548,10 +1555,12 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
             if (!parent) {
               continue;
             }
+            const auto tAdd = profileVfs ? std::chrono::steady_clock::now()
+                                         : std::chrono::steady_clock::time_point();
             if (e.isDir) {
               auto node = context->redirectionTable().addChildNode(
-                  parent, e.nameU8, usvfs::RedirectionDataLocal(e.linkTarget), treeFlags,
-                  overwriteDirs);
+                  parent, e.nameU8, usvfs::RedirectionDataView{e.linkTarget.c_str()},
+                  treeFlags, overwriteDirs);
               if (!node) {
                 node = parent.get().get()->node(e.nameU8);
               }
@@ -1566,9 +1575,23 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
                     usvfs::RedirectionDataLocal(e.inverseDest), true);
               }
             }
+            if (profileVfs) {
+              addChildMs += std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - tAdd).count();
+            }
           }
         }
+        const auto tInsertEnd = std::chrono::steady_clock::now();
         computeBatchSignature(data, count, g_lastBatchSigLo, g_lastBatchSigHi);
+        if (profileVfs) {
+          const auto tEnd = std::chrono::steady_clock::now();
+          spdlog::get("usvfs")->info(
+              "MO2_VFS_PROFILE requests={} entries={} addChild={:.1f}ms insert={:.1f}ms "
+              "total={:.1f}ms",
+              count, profileEntries, addChildMs,
+              std::chrono::duration<double, std::milli>(tInsertEnd - tProfileStart).count(),
+              std::chrono::duration<double, std::milli>(tEnd - tProfileStart).count());
+        }
         context->updateParameters();
         return TRUE;
       } catch (const bip::bad_alloc &) {

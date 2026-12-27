@@ -1,0 +1,41 @@
+{
+  "change_id": "vfs-linktarget-pool-20261228",
+  "date": "2026-12-28",
+  "risk_level": "L3",
+  "scope": "VFS 映射性能攻坚：RedirectionData::linkTarget 改为共享内存字符串池引用（LinkTargetPool + SharedStringRef），消除每节点一次完整路径 StringT 分配；目录节点改用 RedirectionDataView；新增 MO2_VFS_PROFILE 诊断开关。实测 585→522ms（~10%）。仅构建根，未部署本地便携。",
+  "files": [
+    "components/usvfs/src/usvfs_dll/redirectiontree.h",
+    "components/usvfs/src/usvfs_dll/usvfs.cpp",
+    "components/usvfs/src/shared/directory_tree.h",
+    "components/usvfs/src/shared/tree_container.h",
+    "docs/diff-baselines/mo2core-v3test-text.json",
+    "docs/diff-baselines/mo2core-v3test-binary.json"
+  ],
+  "contract": {
+    "semantics": "SharedStringRef 提供 c_str()/length()/size()/empty()/operator<<，23 处 .linkTarget 读取点零改动；空串 ptr=null 返回 \"\"。池 chunk 只追加、段内相对偏移，copyTree 通过 dataAssign(source, allocator) 在新段池重建，跨进程与 reassign 安全。",
+    "abi": ["USVFS 跨进程共享内存布局：RedirectionData::linkTarget 由 StringT 改为 SharedStringRef；新增段内命名对象 LinkTargetPool（内部布局，非 MO2 C ABI）"],
+    "rollback": "usvfs_x64.dll 上一版 92BB36AA… 备份于 E:/Modding/_archive/mo2-rust-cleanup-20261227/；git 回滚本 commit 即可。"
+  },
+  "gates": {
+    "cargo_test": {"cmd": "cargo test --release", "exit_code": 0, "evidence": "4 passed; 0 failed"},
+    "diff_baseline": {"cmd": "run_diff.ps1", "exit_code": 0, "evidence": "DIFF_PASS；基线 03:48 因用户删除 RaceMenu 界面/翻译文件重建（text 8959E4D9… / binary AFE1890E…），逐行 diff 确认数据变化非代码回归"},
+    "compare": {"cmd": "run_meta_diff.ps1 + run_env_diff.ps1", "exit_code": 0, "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"},
+    "release_gate": {"cmd": "release_gate.ps1", "exit_code": 0, "evidence": "GATE_AUTO_PASS 14/14", "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_034801.txt"},
+    "dirprobe_3x": {"cmd": "3x run_dirprobe.ps1", "exit_code": 0, "evidence": "3/3 DIRPROBE_PASS (最终 DLL B2C877B0…)"},
+    "vfs_cli": {"cmd": "run_vfstest.ps1", "exit_code": 0, "evidence": "OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31, MO2_EXIT=0"}
+  },
+  "audit": {
+    "member_access_coverage": {"pass": true, "evidence": "grep .linkTarget 共 23 处，全部经兼容接口访问；grep dataAssign 仅 3 处（directory_tree.h:54 声明、tree_container.h:410 调用、redirectiontree.h:151 特化），均已同步 allocator 参数"},
+    "encapsulation_bypass": {"pass": true, "evidence": "池只由 SharedStringRef 构造与 dataAssign 访问；copyTree 用目标段 allocator 重建池，无直连旧段偏移"},
+    "cross_process_safety": {"pass": true, "evidence": "SharedStringRef::ptr=OffsetPtrT<const char>、LinkTargetPool::head/Chunk::next=OffsetPtrT<Chunk>；共享内存内无裸指针/string_view；thread_local 缓存仅存进程内池指针，不进入共享内存"},
+    "lifetime": {"pass": true, "evidence": "chunk 只追加、不移动不释放；reassign 时 copyTree→dataAssign 在新段池重新分配并绑定；缓存 key (segment_manager*, get_size()) 区分新段"},
+    "recursion_edge_cases": {"pass": true, "evidence": "空串返回 \"\"；chunk 剩余不足时追加新 chunk；单条超 kChunkSize-16 抛 std::length_error；poolFor 首次调用 find_or_construct 按需创建"},
+    "probe_blind_spots": {"pass": true, "evidence": "dirprobe 测跨进程目录枚举、OPEN_OK 测文件重定向字节；池内容在 reassign 后的正确性由代码审计(dataAssign)覆盖，未触发真实 reassign；thread_local 缓存单线程假设由调用点（批量插入与 copyTree 均在主线程）保证"}
+  },
+  "known_risks": [
+    "实测 585→522ms（~10%，约 60ms）；诊断空 linkTarget 下限 ~440ms，说明仍有 ~480ms 在其余 3 次共享内存分配与红黑树插入，本轮未动。",
+    "MO2_VFS_PROFILE 诊断开关默认关闭（仅环境变量开启），含每次 addChildNode 计时开销，仅用于剖析。",
+    "仅构建根验证；未部署用户本地便携，未做真实 SKSE 长时运行（L4 手工项）。"
+  ],
+  "verdict": "PENDING"
+}

@@ -407,7 +407,7 @@ private:
   {
     VoidAllocatorT allocator = VoidAllocatorT(m_SHM->get_segment_manager());
     destination->m_Flags = reference->m_Flags;
-    dataAssign(destination->m_Data, reference->m_Data);
+    dataAssign(destination->m_Data, reference->m_Data, allocator);
     if (isRoot) {
       destination->m_Name.assign(reference->name().c_str());
     }

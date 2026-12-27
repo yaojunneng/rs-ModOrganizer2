@@ -3,12 +3,13 @@
 > 建立：2026-12-28。本文件是「哪些模块迁、怎么迁、怎么证明一比一」的单一事实源。
 > 更新规则：每完成/放弃一个模块，当场更新本台账与 `docs/diff-baselines/`，不要把结论只留在会话里。
 
-**阶段进度（2026-12-28 02:16）**：
+**阶段进度（2026-12-28 03:50）**：
 - 阶段 0 地基 ✅：对拍框架 + 黄金基线 + 一键门禁 + 废弃 beta.3 zip 归档
 - 阶段 1 数据层练兵 ✅：M-01 `meta.ini` 键值提取 471 文件 0 差异；M-02/M-03 评估暂缓
-- 阶段 2 VFS 主攻 ⚠️：M-06 USVFS 单份节点名（`OffsetPtrT`），3/3 dirprobe + CLI VFS + 门禁通过；**2026-12-28 02:28 用户前两次实测成功进入游戏，第 3 次复现与 beta.3 逐字节同签名的 `NiSourceTexture::__vecDelDtor` exit 崩溃**（见 `HANDOFF.md` 第 6 节第 2 条的 02:32 结论校正：后台驻留不是根因）。**待做 A/B**：仅回退 usvfs 旧版 / beta.2 全套各连续 5 次，确定是否与 M-06 或整合包基线有关；此前不建议发布。
-- 阶段 3 归档与启动层 🔄：M-08a 命令行拆分 0 差异落地；M-07 BSA 与 M-08b 复核后暂缓，继续在此阶段寻找下一块高价值纯逻辑
-- 当前完整门禁 14/14 PASS；阶段 1–3 测试构建已部署到 `E:\MO2-Rust-Portable`（旧版备份在 `E:\Modding\_archive\MO2-Rust-Portable-runtime-backup-20261228_021956\`）；**已本地提交 `6d832cd`，未 push、未发布 Release**
+- 阶段 2 VFS 主攻 ✅：M-06 单份节点名（`OffsetPtrT`）+ M-06b `linkTarget` 池化（`B2C877B0…`，585→522ms ~10%）；3/3 dirprobe + CLI VFS + 门禁 14/14；用户更新 PGLite 后多次 SKSE 无崩，稳定性收口确认（旧崩溃归因见 `HANDOFF.md` 第 6 节第 2 条）
+- 阶段 3 归档与启动层 ✅：M-08a 命令行拆分 0 差异；M-07 BSA / M-08b 复核暂缓
+- 阶段 4 性能攻坚 🔄：剩余 ~480ms 在每节点其它 3 次共享内存分配与红黑树插入（内联 key / 延迟 m_Nodes 候选）
+- 当前门禁 14/14 PASS；本地便携仍为 `92BB36AA…`（池化版仅构建根，待用户实测后部署）；已本地提交 `32a49a6`，未 push、未发布
 
 ## 1. 目标与边界
 
@@ -75,6 +76,7 @@ V3test 518-origin manifest：SHA256 `5944009D89C9CADD681A837E7CB02D6C761183C4299
 | M-04 | `archivefiletree.cpp` | 280 行 | TODO（阶段 1 评估） | 输入 BSA 目录记录 → 排序后文件树 | 环境变量开关 | G1 + G2 | 连续 2 个稳定版本 |
 | M-05 | `modlistsortproxy.cpp` 排序比较纯函数 | 683 行（仅比较子集） | TODO（阶段 1 评估） | 拟 `mo2core_sort_key`：确定性排序键 | 环境变量开关 | G1：全量 mod 列表排序结果逐行对拍 | 连续 2 个稳定版本 |
 | M-06 | USVFS 单份节点名（`directory_tree.h:703`、`tree_container.h:404`） | 13,579 行 C++（仅共享内存树 2 文件） | **AUDITED + FIXED（2026-12-28；审计查出 2 处漏绑 `m_NameRef` + `copyTree` 递归误判并修复，DLL `92BB36AA…` 已同步本地便携）** | 子节点 `m_Name` 空 `StringT`（不分配）+ `OffsetPtrT<const StringT> m_NameRef` 指向父 `m_Nodes` map key；仅根节点保留独立 `StringT`；`set()`/`addChildNode()`/`addNode()`/`copyTree()` 全部绑定。跨进程安全，无裸指针 | 原 DLL `3BDA735C…` 与审计前 `A65F8812…` 备份于 `E:\Modding\_archive\mo2-rust-cleanup-20261227\` | 3/3 `DIRPROBE_PASS`、`OPEN_OK`、完整门禁 14/14 PASS；VFS mapping 592ms（无明显时序收益，主要省每节点一次分配） | 真实 SKSE 多次启动无崩溃后再考虑分发 |
+| M-06b | `RedirectionData::linkTarget` 池化（`redirectiontree.h`、`usvfs.cpp`） | 4 文件 / +125 行 | **DONE（2026-12-28 03:50；PROOF_READY `docs/proofs/vfs-linktarget-pool-20261228.json`）** | `LinkTargetPool` 1MB chunk + `SharedStringRef`（`OffsetPtrT<const char>` + len），兼容 `.c_str()/.length()/.size()/.empty()`；`dataAssign` 增 allocator 参数以在 reassign 时重建新段池；目录节点改 `RedirectionDataView`；`MO2_VFS_PROFILE` 诊断开关 | git 回滚；旧 DLL `92BB36AA…` 备份于 `_archive` | 门禁 14/14 + 3/3 dirprobe + OPEN_OK；映射 585→522ms（~10%） | 用户实测稳定后可部署 |
 | M-07 | BSA / BA2 索引（bsatk，~60–70ms） | — | HOLD（2026-12-28 复核） | 迁移需重写 bsatk 解析器，工作量大、风险高、收益仅 ~60ms；维持 REBUILD-REPORT 更新 52 结论 | — | — | 除非归档解析成为新瓶颈，否则不迁 |
 | M-08a | `env::splitExeAndArguments`（`env.cpp:735`） | 27 行 C++ 子集 → `rust/mo2core/src/env.rs` | **DONE（阶段 3 首个模块，2026-12-28）** | `mo2core_env_split_cmdline(cmd_utf16, len, out_len)` 输出 `[u32 LE exe_len][exe][u32 LE args_len][args]`；UTF-16 输入、`char::is_whitespace` 对齐 Qt `\s` / `QChar::isSpace()` | `MO2_ENV_RUST=0`（纯 C++）、`=compare`（双跑 + 7 样本自检）、缺省 1（Rust + 失败回退 C++） | G1 `run_env_diff.ps1`：7 样本 + 实际调用 `compare mismatches=0`；cargo 4/4；完整门禁 PASS | 连续 2 个稳定版本 |
 | M-08b | `env.cpp` 其余 / `instancemanager.cpp` / `installationmanager.cpp` | 1,272 / 945 行 | HOLD（2026-12-28 评估） | 多为 Windows API/注册表/Qt，纯计算子集（如 `formatCommandLine` 依赖 FormatMessageW）收益近零 | — | — | 仅在出现明确性能瓶颈时再拆 |
