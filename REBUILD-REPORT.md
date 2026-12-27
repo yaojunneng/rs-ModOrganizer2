@@ -581,3 +581,8 @@
 - 说明：按设计总工作量不变（show/activate 47ms 只是前移，投机解码隐藏在 ctor→settings 之间），首帧时间不应增加；本轮首帧绝对值受机器负载影响波动大（472–977ms，`plugins` 110–198ms 抖动），未做 A/B 结论。新建 exe 首次运行仍有 Defender 冷扫描（首轮 splash@291ms、firstPaint@977ms）。
 - zip 重打（09:57:45，142.1 MB，149,048,173 B；`ModOrganizer.exe` 09:55:39）：`test_zip38` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 7.52s（新 exe Defender 扫描 + 负载），热启动 0.53s（100ms 轮询）；20ms 精确轮询三轮 0.559/0.705/0.567s（Load 28%，仅记录）。
 - 提交：mo2-mod `066bdbe`；workspace 报告同步。
+### 阶段 6 更新 36：unmanaged 重叠收益复核 + VFS 父节点缓存负结果（2026-12-27 清晨）
+
+- **更新 34 复核（Load 34%，V3test 两轮）**：`updateFromDisc parts: create 52 / 51 ms, unmanaged 0 ms`，`ModInfo::updateFromDisc() 53 / 53 ms`，`OrganizerCore setup 66 / 66 ms`；改前安静时段为 `create 50–51 + unmanaged 5–6 = 55–57ms`、总 57–59ms。即把 unmanaged 创建移入 treeJoin 等待后净省 **约 4–6ms**，`mods=778` 不变，与结构分析一致。
+- **VFS 负结果（已回退，usvfs 仍为 `d7c4be2`）**：尝试在 `usvfsVirtualLinkDirectoriesStaticBatch` 的插入循环中按 destination 缓存 `assertPathExists`/`findNode(bfs::path(parentW))`（518 个请求同 destination；每次 grow 重试重建缓存）。实测（Load 21–23%）基线 583 / 581ms，加缓存 584 / 564 / 584ms，无稳定收益；说明重复 path 分解/树查找开销可忽略。已 `git checkout` 还原 `usvfs.cpp` 并重编，`usvfs_x64.dll` 1,978,368 B，`run_vfstest` `MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、映射 553ms。
+- 本轮无新增代码提交；交付 zip 保持 09:57:45 版（149,048,173 B，含 `066bdbe` + `492d6c5` + usvfs `d7c4be2`）。
