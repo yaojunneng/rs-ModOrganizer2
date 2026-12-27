@@ -916,4 +916,11 @@
   - 原始三动作版本（含 `showMinimized()`）：第 2/3 次启动在加载阶段自动崩回桌面（Dump Diver `0x40000015` pure virtual call at `NiSourceTexture::__vecDtor`，`exit`/`execute_onexit_table` 路径，无 usvfs）。
 - 结论：触发因素是启动游戏后立即 `showMinimized()` 最小化 MO2 主窗口（很可能改变了前台/窗口/交换链时序或与 UILocker 叠加）；工作集修剪与降优先级安全。
 - 最终实现：`components/organizer/src/processrunner.cpp` 的 `BackgroundLauncherGuard` 只保留 `SetPriorityClass(BELOW_NORMAL_PRIORITY_CLASS)` + `SetProcessWorkingSetSize(-1,-1)` 与退出/等待结束后恢复优先级，不最小化窗口（游戏窗口本身会盖住 MO2，不占前台）；`MO2_NO_BACKGROUND_ON_RUN=1` / `MO2_BACKGROUND_ON_RUN=0` 可关闭；测试用 `MO2_BG_TRIM/MO2_BG_PRIORITY` 环境开关已清除。README、`docs/ARCHITECTURE.md` 已更新。
-- 验证/产物：`dep_build.ps1 -Dep modorganizer` `DEP_OK`；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 更新为最终构建（5,191,168 B，SHA256 `34507527C67AA6083D6D99955C15FDFBFCE426DD98BE04C26C53796A09EAC1F9`）。GitHub 的 `v2.5.2-rs-beta.2` 资产暂未包含本功能。</
+- 验证/产物：`dep_build.ps1 -Dep modorganizer` `DEP_OK`；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 更新为最终构建（5,191,168 B，SHA256 `34507527C67AA6083D6D99955C15FDFBFCE426DD98BE04C26C53796A09EAC1F9`）。GitHub 的 `v2.5.2-rs-beta.2` 资产暂未包含本功能。
+
+### 阶段 6 更新 67：发布 v2.5.2-rs-beta.3（含轻量后台驻留）（2026-12-27 下午）
+
+- 打包：将最终 `ModOrganizer.exe`（SHA256 `34507527C67AA6083D6D99955C15FDFBFCE426DD98BE04C26C53796A09EAC1F9`，含 trim+priority、不最小化）与修复版 `usvfs_x64.dll`（`3BDA735C...`）重新打为 `MO2-2.5.2-Rust-Portable.zip`：149,067,149 B，SHA256 `7E18A482EBA925C7127047E42D57CB4BD725CF2F57179F5D2AC5ABF0BFDC6BDC`。
+- 验证：全新解压到 `ziptest_beta3` 两轮启动 `alive=True`、`bad_lines=0`（就绪 4.08 s / 0.79 s）；zip 内 exe/usvfs 哈希与构建产物一致。
+- 文档：新增 `docs/releases/v2.5.2-rs-beta.3.md`，README“发行版本”将 beta.3 标为推荐、beta.2 保留、beta.1 已废弃。
+- 发行：打附注标签 `v2.5.2-rs-beta.3` 并创建 GitHub Pre-release，上传 zip 资产；保持 beta.2 不动。</
