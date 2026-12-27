@@ -83,6 +83,10 @@ if ($LocalRoot) {
     $dst = Join-Path $LocalRoot ('stylesheets\' + $f.Name)
     if (-not (Test-Path -LiteralPath $dst)) { Copy-Item -LiteralPath $f.FullName -Destination $dst -Force; $localCopied++ }
   }
+  foreach ($d in (Get-ChildItem -LiteralPath $srcStylesheets -Directory -ErrorAction SilentlyContinue)) {
+    $dst = Join-Path $LocalRoot ('stylesheets\' + $d.Name)
+    if (-not (Test-Path -LiteralPath $dst)) { Copy-Item -LiteralPath $d.FullName -Destination $dst -Recurse -Force; $localCopied++ }
+  }
   $iniAfter = (Get-FileHash -LiteralPath $ini -Algorithm SHA256).Hash
   if ($iniBefore -ne $iniAfter) { throw 'ModOrganizer.ini changed unexpectedly' }
   'LOCAL_COPIED=' + $localCopied + ' INI_UNCHANGED=True'
