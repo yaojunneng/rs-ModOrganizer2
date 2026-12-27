@@ -19,6 +19,6 @@ bench/
 _scratch/
 rust-anything-*/
 
-# scripts and tools are part of the repository
+# scripts and overrides are part of the repository
 !scripts/**
-!tools/**
+!overrides/**

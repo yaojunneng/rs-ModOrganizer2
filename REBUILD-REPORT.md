@@ -846,3 +846,27 @@
   - `docs/BUILD.md`（依赖、目录布局、构建/打包/测试步骤、踩坑）、`docs/ARCHITECTURE.md`（组件边界、启动时间线、刷新/VFS/插件/UI 关键实现与文件索引）、根 `README.md` 重写（项目总览、结构、优化摘要、环境变量、已知限制、许可致谢）、`LICENSE`（GPLv3，取自 organizer）；`.gitignore` 改为仅忽略构建产物/二进制/本地参考目录，不再忽略 `mo2-mod`、`rust-mo2` 等源码。
   - 暂存总计约 1400+ 文件 / 10.4MB（全部为源码与文档，无 exe/dll/pdb/zip/日志）。
 - 后续：提交并推送到 `origin/main`（https://github.com/yaojunneng/rs-ModOrganizer2.git）。
+
+### 阶段 6 更新 60：负结果——splash 提前到 Settings 读取之前（2026-12-27 下午）
+
+- 动机：启动日志中 `settings` 段显示约 45–68ms，尝试把 splash 的创建/显示进一步提前到读取 Settings 之前。
+- 尝试：新增早期 `MOSplash` 构造路径（直接接收预解码图像）、`recenter(settings)`、`init(...)`，在 `MOApplication::setup` 用 QSettings 快速读 `Settings/use_splash` 后先显示 splash，再读完整 Settings；主屏居中与光标处理相应调整。
+- 实测：日志 `splash timing` 仍为 ~47–48ms（count=1），没有提前；对照归档日志发现 Settings 读取本身仅约 1–2ms，旧“settings 45–68ms”实际包含 splash `show()`（8–11ms）与 `activateWindow`（30–33ms）。提前仅让可见时间从约 20ms 变为约 17ms，无实际收益且增加早期状态复杂度。
+- 处理：已回退（`moapplication.cpp/.h` 从仓库提交态恢复并 touch 重编，`DEP_OK modorganizer`；核对 4 个文件哈希与仓库一致）。未重打 zip（仍为更新 58/59 的 13:18:27 版本）。
+
+### 阶段 6 更新 61：仓库结构重构（分层目录、去重、脚本参数化、文档同步）（2026-12-27 下午）
+
+- 背景：更新 59 合并后的单仓库仍为扁平堆叠（`mo2-mod/`、`rust-mo2/`、`usvfs/`、`plugins/`、`patches/`、`scripts/`、`tools/` 并存）：`patches/` 中 14 个文件里 13 个与组件内源码逐字节重复；`scripts/` 与 `tools/` 新旧脚本混杂；脚本硬编码本机路径。外部读者难以分辨入口与目录职责。
+- 新布局：
+  - `rust/mo2core/` ← 原 `rust-mo2/`（Cargo 包名本就为 `mo2core`）。
+  - `components/organizer/` ← `mo2-mod/`；`components/usvfs/` ← `usvfs/`；`components/plugins/{plugin_python,installer_fomod_csharp,preview_dds,installer_wizard}/` ← `plugins/*`。
+  - `overrides/PyQt6/__init__.py` ← `patches/python/PyQt6/__init__.py`（唯一保留的第三方覆盖文件）。
+  - 移除顶层 `patches/`（重复补丁）与旧 `scripts/`、`tools/`；旧目录整体移到 `E:/Modding/_archive/mo2-rust-cleanup-20261227/repo_reorg_20261227/{old_patches,old_tools,old_scripts}/` 保留可恢复副本（移动前已逐文件 SHA256 确认 14 个补丁副本中有 13 个与组件源码完全相同）。
+  - 新 `scripts/` 分层：`scripts/build/{dep_build.ps1,build_usvfs2.bat,build_vfstest.bat}`、`scripts/package/{make_portable3.ps1,pack_portable.ps1,rebuild_zip3.ps1}`、`scripts/test/{probe_startup.ps1,probe_startup_cpp.ps1,measure_startup.ps1,measure_mem.ps1,run_vfstest.ps1,run_shot.ps1}`、`scripts/assets/portable/`（原 `scripts/portable_assets/`）；新增 `scripts/README.md`。
+- 脚本参数化：
+  - 构建根改用 `$env:MO2_BUILD_ROOT` / `-BuildRoot`（未设置时明确报错并以退出码 2 结束）；`dep_build.ps1` 新增 `-QtRoot`（`MO2_QT_ROOT`）、`-Generator`（`MO2_CMAKE_GENERATOR`，默认 `Visual Studio 18 2026`）、`-Jobs`；`.bat` 使用 `MO2_BUILD_ROOT`、`MO2_VCVARS64`、`MO2_PLATFORM_TOOLSET`。
+  - `pack_portable.ps1` 的 zip 输出默认 `<BuildRoot>\dist\MO2-2.5.2-Rust-Portable.zip`（`MO2_PORTABLE_ZIP` / `-ZipPath` 可覆盖）；7-Zip 用 `MO2_7ZIP` / `-SevenZip`（默认 `C:\Program Files\7-Zip\7z.exe`）；`make_portable3.ps1` 模板路径改为脚本相对 `..\assets\portable`，初始 `gamePath` 由 `-GamePath` 参数生成；`run_vfstest.ps1` 参数化 profile 与可选 `-SourceFile` 并检查 `vfstest.exe`；`probe_startup.ps1` 缺 splash.png 时跳过复制。
+- 文档：
+  - 新增 `docs/COMPONENTS.md`：组件上游仓库与基线（usvfs、plugin_python `e11d5ec`、installer_fomod_csharp `4928105`、preview_dds `028af7e`、installer_wizard `e510e1c`、PyQt6 6.7.1）、改动摘要、仓库↔构建根路径映射、上游拉取方式。
+  - 重写 `README.md`、`docs/BUILD.md`、`docs/ARCHITECTURE.md` 的目录树、路径、快速命令与说明；`.gitignore` 移除 `!tools/**`、增加 `!overrides/**`。
+- 验证：全部 `.ps1` 通过 PowerShell 语法解析；未设 `MO2_BUILD_ROOT` 时 `dep_build.ps1` / `rebuild_zip3.ps1` / `probe_startup.ps1` 均按预期报错退出码 2；文档/脚本内已无旧路径残留；未重新执行完整构建与打包（脚本逻辑与整理前一致，仅路径改为参数/环境变量，构建根产物与交付 zip 未变动）。

@@ -5,7 +5,7 @@
 ## 1. 组件边界
 
 ```
-┌──────────────────────────── ModOrganizer.exe (C++/Qt, mo2-mod) ───────────────────────────┐
+┌──────────────────────────── ModOrganizer.exe (C++/Qt, components/organizer) ───────────────────────────┐
 │  main.cpp / MOApplication / MainWindow / OrganizerCore / PluginContainer / ModInfo ...       │
 │  ├─ 加载 mo2core.dll（Rust cdylib）：mo2core_scan_manifest_binary → 二进制文件树            │
 │  ├─ DirectoryRefresher：生成 manifest → 调 Rust → 构建 DirectoryEntry/FileEntry 树          │
@@ -13,7 +13,7 @@
 │  └─ 插件(DLL + Python + C# Fomod)                                                          │
 └──────────────┬───────────────────────────────┬──────────────────────────────┬──────────────┘
                │ C ABI                          │ C ABI (usvfs_x64.dll)         │ 插件 ABI
-        mo2core.dll (Rust)              usvfs_x64.dll (C++, 注入游戏进程)     plugins/*
+        mo2core.dll (Rust)              usvfs_x64.dll (C++, 注入游戏进程)   components/plugins/*
    walk/merge/serialize/export        批量建树/签名/校验/共享内存重定向树      plugin_python / installer_fomod_csharp 等
 ```
 
@@ -47,7 +47,7 @@
 ### 3.1 manifest
 C++ 构造 active origins（game Data 优先 + enabled mods 按优先级 + Overwrite）：每行 `priority\tname\tpath`（`path` 用 `GetFinalPathNameByHandleW` 解析 junction 真实目录并静态缓存），UTF-8。
 
-### 3.2 Rust 扫描（`rust-mo2/src/scan.rs`）
+### 3.2 Rust 扫描（`rust/mo2core/src/scan.rs`）
 - **walk**：`NtOpenFile` 打开 origin 根 → `NtQueryDirectoryFile` 流式枚举（每 worker 每深度复用 256KB 缓冲）；子目录用相对父句柄打开（`RootDirectory`，`NtOpenFile` + `FILE_GENERIC_READ`/`SYNCHRONOUS_IO_NONALERT|OPEN_FOR_BACKUP_INTENT`），DFS 递归。每个条目生成 `RawEntry { lc: String(小写完整相对路径), disp: DispName, is_dir }`；`DispName` 对短文件名（≤22 字节）内联存储原始大小写文件名（目录存完整路径），避免每文件两次路径 `String` 分配。
 - **merge**（`merge_walked`）：串行遍历所有 `RawEntry`：目录按“首源优先”写入全局 `dir_disp`；文件按父目录路径 FNV-1a 分配到最多 8 个 bucket；随后每 bucket 一个线程并行合并到 `FastMap<String, FileNode>`（自定义 FxHash 风格 hasher）：首次出现时用父目录显示名 + 内联文件名组成显示路径追加到分片 `arena: Vec<u8>`，`FileNode { disp_off, disp_len, primary, alts }`（单来源文件 `alts` 为空、不分配）；出现多次时 `alts.push(origin)`。`cleanStructure` 排除（根级 `meta.ini`/`readme.txt` 与 `fomod/` 前缀）直接在插入前跳过，无需二次扫描。
 - **sort**：仅对有多来源的 `FileNode` 按 origin 优先级排序（`primary` = 最高优先级来源，`alts` 升序）。
@@ -83,18 +83,18 @@ C++ 构造 active origins（game Data 优先 + enabled mods 按优先级 + Overw
 
 ## 5. 插件侧提前初始化
 
-### 5.1 Python（`plugins/plugin_python/src/runner/pythonrunner.cpp`）
+### 5.1 Python（`components/plugins/plugin_python/src/runner/pythonrunner.cpp`）
 - `runner.dll` 导出 `mo2PythonPreinitStart()`：由 organizer 在日志初始化后（settings 读取前）调用。首次调用创建 `g_PreinitThread`：在 worker 线程用与 `PythonRunner::initialize` 相同的 isolated `PyConfig`（`parse_argv=0, install_signal_handlers=0, site_import=1, optimization_level=2`，搜索路径 `libs/pythoncore.zip`, `libs`, pluginDataPath）执行 `py::initialize_interpreter`，然后在该线程 import `__main__/sys/mobase` 并 `configure_python_stream/logging`，最后 `PyEval_SaveThread()`；状态存 `g_PreinitState`（0 none/1 running/2 ok/3 failed）。
 - `PythonRunner::initialize()`：若 `g_PreinitState!=0`，`joinPreinit()` 并返回状态；失败时回退原主线程初始化路径。worker 线程持有 CPython 主 tstate，后续主线程 Python 调用走 pybind11 常规 `gil_scoped_acquire`（创建临时 tstate）。
 - **踩坑记录**：不要在主线程用 `PyGILState_Ensure/Release` 或 `PyEval_RestoreThread(worker tstate)` 去接管 worker 初始化的解释器——前者会删除临时 tstate 致 pybind11 TLS 悬空指针崩溃（0xC0000005/0xC0000374），后者主线程 gilstate TSS 未绑定导致 `PyGILState_Ensure` 重入已持有的 GIL 而死锁。
-- `patches/python/PyQt6/__init__.py`：去掉 `pkgutil.extend_path` 导入链。
+- `overrides/PyQt6/__init__.py`：去掉 `pkgutil.extend_path` 导入链。
 
-### 5.2 C# Fomod 插件（`plugins/installer_fomod_csharp/src/csharp_interface.cpp`）
+### 5.2 C# Fomod 插件（`components/plugins/installer_fomod_csharp/src/csharp_interface.cpp`）
 - `installer_fomod_csharp.dll` 是 C++/CLI 混合程序集；首次 `QPluginLoader::instance()` 触发 ~23ms CLR 初始化。导出 `mo2WarmClr()`（访问 `System::Reflection::Assembly::GetAssembly(BaseScript::typeid)` + `GC::KeepAlive`）只让 CLR 启动，不创建插件 QObject。
 - organizer 的 `startEarlyClrWarm()` 在 worker 线程 `LoadLibraryExW(..., LOAD_WITH_ALTERED_SEARCH_PATH)` 后调用该导出；之后主线程正常创建插件对象（~3ms）。`MO2_NO_CLRWARM` 可关闭。
 
 ### 5.3 DDS Preview / BAIN Wizard
-- `DDSPreview.py` 为轻量壳，首次真正需要预览时 import `plugins/data/DDSPreviewImpl.py`；`installer_wizard/src/installer.py` 将 Qt/ANTLR 等重导入延迟到 `install()` 内。
+- `components/plugins/preview_dds/src/DDSPreview.py` 为轻量壳，首次真正需要预览时 import `plugins/data/DDSPreviewImpl.py`（源码 `components/plugins/preview_dds/src/data/DDSPreviewImpl.py`）；`components/plugins/installer_wizard/src/installer.py` 将 Qt/ANTLR 等重导入延迟到 `install()` 内。
 
 ## 6. UI 启动体验优化
 
@@ -108,13 +108,14 @@ C++ 构造 active origins（game Data 优先 + enabled mods 按优先级 + Overw
 
 | 功能 | 位置 |
 |---|---|
-| Rust 扫描/合并/导出 | `rust-mo2/src/scan.rs`, `abi.rs`, `manifest.rs`, `lib.rs`；测试 `rust-mo2/tests/synthetic.rs` |
-| 刷新集成/BSA/steal/建树 | `mo2-mod/src/directoryrefresher.cpp`, `shared/directoryentry.cpp/.h`, `shared/fileentry.cpp/.h`, `shared/fileregister.cpp/.h`, `shared/filesorigin.*` |
-| ModInfo 预读/缓存 | `mo2-mod/src/modinfo.cpp`, `modinforegular.cpp/.h` |
-| 启动/主窗口/splash/插件预热 | `mo2-mod/src/main.cpp`, `moapplication.cpp/.h`, `mainwindow.cpp/.h`, `plugincontainer.cpp` |
-| VFS 连接器/预建/复用 | `mo2-mod/src/usvfsconnector.cpp/.h`, `organizercore.cpp`（`prebuildVfsMapping`, `beforeRun`） |
-| USVFS 批量/签名/枚举 | `usvfs/src/usvfs_dll/usvfs.cpp`, `usvfs/src/shared/tree_container.h`, `directory_tree.h`, `winapi.*`, `maptracker.h`, `redirectiontree.h` |
-| Python 预初始化 | `plugins/plugin_python/src/runner/pythonrunner.cpp`（及 `patches/plugins/plugin_python/...` 参考副本） |
-| C# CLR 预热 | `plugins/installer_fomod_csharp/src/csharp_interface.cpp` |
-| 插件/脚本补丁 | `plugins/preview_dds/...`, `plugins/installer_wizard/src/installer.py`, `patches/` |
-| 构建/打包/探针脚本 | `tools/`, `scripts/` |
+| Rust 扫描/合并/导出 | `rust/mo2core/src/scan.rs`, `abi.rs`, `manifest.rs`, `lib.rs`；测试 `rust/mo2core/tests/synthetic.rs` |
+| 刷新集成/BSA/steal/建树 | `components/organizer/src/directoryrefresher.cpp`, `shared/directoryentry.cpp/.h`, `shared/fileentry.cpp/.h`, `shared/fileregister.cpp/.h`, `shared/filesorigin.*` |
+| ModInfo 预读/缓存 | `components/organizer/src/modinfo.cpp`, `modinforegular.cpp/.h` |
+| 启动/主窗口/splash/插件预热 | `components/organizer/src/main.cpp`, `moapplication.cpp/.h`, `mainwindow.cpp/.h`, `plugincontainer.cpp` |
+| VFS 连接器/预建/复用 | `components/organizer/src/usvfsconnector.cpp/.h`, `organizercore.cpp`（`prebuildVfsMapping`, `beforeRun`） |
+| USVFS 批量/签名/枚举 | `components/usvfs/src/usvfs_dll/usvfs.cpp`, `components/usvfs/src/shared/tree_container.h`, `directory_tree.h`, `winapi.*`, `maptracker.h`, `redirectiontree.h` |
+| Python 预初始化 | `components/plugins/plugin_python/src/runner/pythonrunner.cpp` |
+| C# CLR 预热 | `components/plugins/installer_fomod_csharp/src/csharp_interface.cpp` |
+| 插件补丁 | `components/plugins/preview_dds/...`, `components/plugins/installer_wizard/src/installer.py` |
+| PyQt6 覆盖文件 | `overrides/PyQt6/__init__.py` |
+| 构建/打包/探针脚本 | `scripts/`（说明见 `scripts/README.md`） |
