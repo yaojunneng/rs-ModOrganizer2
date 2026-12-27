@@ -1,5 +1,9 @@
 #pragma once
 
+
+
+#include <atomic>
+
 #include "shared_memory.h"
 #include "directory_tree.h"
 
@@ -160,6 +164,7 @@ public:
 
   void clear()
   {
+    bumpGeneration();
     m_TreeMeta->tree->clear();
   }
 
@@ -177,6 +182,7 @@ public:
     const fs::path &name, const T &data,
     TreeFlags flags = 0, bool overwrite = true)
   {
+    bumpGeneration();
     for (;;) {
       DecomposablePath dp(name.string());
 
@@ -208,6 +214,7 @@ public:
     const fs::path &name, const T &data,
     TreeFlags flags = 0, bool overwrite = true)
   {
+    bumpGeneration();
     for (;;) {
       DecomposablePath dp(name.string());
 
@@ -234,6 +241,22 @@ public:
   }
 
   /**
+   * @brief monotonic counter bumped on every tree mutation; used by the
+   * controller to validate a cached mapping without touching the tree
+   */
+  unsigned long long generation() const
+  {
+    return m_TreeMeta ? m_TreeMeta->generation.load(std::memory_order_acquire) : 0ULL;
+  }
+
+  void bumpGeneration() const
+  {
+    if (m_TreeMeta) {
+      m_TreeMeta->generation.fetch_add(1, std::memory_order_release);
+    }
+  }
+
+  /**
    * @brief add a direct child under an existing parent node without walking
    * the full path from the root. Used by the recursive directory linker so
    * every file/directory costs one map lookup instead of a root traversal.
@@ -243,6 +266,7 @@ public:
     const typename TreeT::NodePtrT &parent, std::string_view name,
     const T &data, TreeFlags flags, bool overwrite = true)
   {
+    bumpGeneration();
     TreeT *base = parent.get().get();
     VoidAllocatorT alloc = allocator();
     StringT key(name.begin(), name.end(), alloc);
@@ -283,13 +307,14 @@ private:
       tree(segmentManager->construct<TreeT>(bi::anonymous_instance)(
         "", true, TreeT::NodePtrT(), data, VoidAllocatorT(segmentManager))),
       referenceCount(0), // reference count only set on top level node
-      outdated(false)
+      outdated(false), generation(1)
     {
     }
 
     OffsetPtrT<TreeT> tree;
     long referenceCount;
     bool outdated;
+    std::atomic<unsigned long long> generation;
     bi::interprocess_mutex mutex;
   };
 
@@ -488,9 +513,14 @@ private:
     bool lastUser = false;
 
     if (res.first == nullptr) {
+      const unsigned long long prevGeneration =
+          m_TreeMeta ? m_TreeMeta->generation.load(std::memory_order_relaxed) : 0ULL;
       res.first = m_SHM->construct<TreeMeta>("Meta")(createEmpty(), m_SHM->get_segment_manager());
       if (res.first == nullptr) {
         USVFS_THROW_EXCEPTION(bi::bad_alloc());
+      }
+      if (prevGeneration != 0) {
+        res.first->generation.store(prevGeneration + 1, std::memory_order_release);
       }
       if (m_TreeMeta != nullptr) {
         copyTree(res.first->tree.get(), m_TreeMeta->tree.get());

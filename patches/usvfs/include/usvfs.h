@@ -90,6 +90,29 @@ DLLEXPORT BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(
     const usvfsDirLinkRequest *requests, size_t count, size_t threadCount);
 
 /**
+ * 128-bit signature of the entries enumerated by the last successful
+ * usvfsVirtualLinkDirectoriesStaticBatch() call in this process.
+ */
+DLLEXPORT void WINAPI usvfsGetLastBatchSignature(unsigned long long *outLo,
+                                                  unsigned long long *outHi);
+
+/**
+ * monotonic counter bumped on every redirection-tree mutation (clear, node
+ * insert/overwrite, node removal, shared-memory grow). Can be compared between
+ * calls to detect whether another process modified the mapping.
+ */
+DLLEXPORT unsigned long long WINAPI usvfsMappingGeneration();
+
+/**
+ * enumerates the requests like the batch linker and returns the same 128-bit
+ * signature usvfsGetLastBatchSignature() would report for building exactly
+ * these requests, without touching the redirection tree.
+ */
+DLLEXPORT BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatchSignature(
+    const usvfsDirLinkRequest *requests, size_t count, size_t threadCount,
+    unsigned long long *outLo, unsigned long long *outHi);
+
+/**
  * connect to a virtual filesystem as a controller, without hooking the calling process. Please note that
  * you can only be connected to one vfs, so this will silently disconnect from a previous vfs.
  */

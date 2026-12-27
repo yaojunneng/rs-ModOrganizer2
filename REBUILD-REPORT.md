@@ -586,3 +586,19 @@
 - **更新 34 复核（Load 34%，V3test 两轮）**：`updateFromDisc parts: create 52 / 51 ms, unmanaged 0 ms`，`ModInfo::updateFromDisc() 53 / 53 ms`，`OrganizerCore setup 66 / 66 ms`；改前安静时段为 `create 50–51 + unmanaged 5–6 = 55–57ms`、总 57–59ms。即把 unmanaged 创建移入 treeJoin 等待后净省 **约 4–6ms**，`mods=778` 不变，与结构分析一致。
 - **VFS 负结果（已回退，usvfs 仍为 `d7c4be2`）**：尝试在 `usvfsVirtualLinkDirectoriesStaticBatch` 的插入循环中按 destination 缓存 `assertPathExists`/`findNode(bfs::path(parentW))`（518 个请求同 destination；每次 grow 重试重建缓存）。实测（Load 21–23%）基线 583 / 581ms，加缓存 584 / 564 / 584ms，无稳定收益；说明重复 path 分解/树查找开销可忽略。已 `git checkout` 还原 `usvfs.cpp` 并重编，`usvfs_x64.dll` 1,978,368 B，`run_vfstest` `MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、映射 553ms。
 - 本轮无新增代码提交；交付 zip 保持 09:57:45 版（149,048,173 B，含 `066bdbe` + `492d6c5` + usvfs `d7c4be2`）。
+### 阶段 6 更新 37：VFS 映射空闲预建 + 启动时内容校验复用（点击 Launch 映射耗时 550ms → ~120ms）（2026-12-27 上午）
+
+- 目标/机制：
+  - 游戏启动前 `beforeRun()` 每次 `usvfsClearVirtualMappings()` + 串行插入重建 ~194k 节点约 550ms，是“点击 Launch → 游戏进程创建”剩余的 最大块。
+  - USVFS（`b96650b`）新增：批量枚举时为每个请求累积 128-bit 内容签名（`nameU8 / linkTarget / parentSlot / isDir / inverse / inverseDest` 等字段），提供 `usvfsVirtualLinkDirectoriesStaticBatchSignature`（仅枚举+签名，不碰树）、`usvfsGetLastBatchSignature`（构建后签名）、`usvfsMappingGeneration`（树修改代次）；`TreeContainer` 在 `addFile/addDirectory/addChildNode/clear` 自增代次，`grow()/activateSHM` 新建共享块保留 `prev+1`，`maptracker` 的 `removeFromTree` 也自增，任何进程修改树都会使旧缓存失效。
+  - mo2-mod（`9869b80`）：`UsvfsConnector` 缓存上次构建的完整 `MappingType`、树代次、目录内容签名的 `sum/xor`（分组无关：多批 dir batch 与扁平校验签名一致）；`updateMapping()` 若缓存 mapping 相同且代次未变，先调 `usvfsVirtualLinkDirectoriesStaticBatchSignature` 重枚举磁盘（~80–143ms），签名一致则跳过清空/插入直接复用（日志 `VFS mapping reused, validated 518 dirs and 5 files in Xms`）；映射/内容/代次任一变化或校验失败则照常 `usvfsClearVirtualMappings()` + 批量重建并刷新缓存。>2048 映射的进度框路径禁用缓存。
+  - `OrganizerCore::prebuildVfsMapping()`：以当前 profile、customOverwrite="" 计算 `fileMapping()`（主线程几 ms）并交给 `UsvfsConnector::prebuildMapping()` 在 worker 线程构建；`MainWindow` 连接 `directoryStructureReady`（初始刷新完成、模组改动、游戏退出后的刷新）后延迟 300ms 触发。若 `getRunningUSVFSProcesses()` 非空（有游戏进程在用 VFS）则跳过，避免游戏运行时改树。`beforeRun` 调 `updateMapping` 时 `joinPrebuild()`（预建仍在跑则等其结束）并用 `m_UpdateMutex` 串行化。
+  - 测试钩子：`MO2_VFS_PREBUILD_TEST_MS`（仅 CLI 验证用）在 `beforeRun` 先触发预建并 sleep 指定毫秒，让 `updateMapping()` 走校验复用路径。
+- 验证：
+  - CLI 正常路径（无预建缓存）：`VFS mappings updated, linked 518 dirs and 5 files in 556/575ms`（含枚举签名开销），`OPEN_OK`、`MO2_EXIT=0`。
+  - 预建+复用（`MO2_VFS_PREBUILD_TEST_MS=1500`，两轮）：预建日志 `VFS mappings updated (prebuild) ... 570 / 664ms`（后台/空闲执行），随后 Launch `VFS mapping reused, validated 518 dirs and 5 files in 118 / 143ms`；`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。点击 Launch 到启动进程前的映射耗时从 ~550–575ms 降到 ~118–143ms（省约 430–450ms）。
+  - 内容变化强制重建：预建完成后向 `install\bin\overwrite` 写入测试文件，Launch 校验失败 → 日志出现第二次 `Updating VFS mappings...` / `VFS mappings updated, linked 518 dirs and 5 files in 932ms`（无 reused），`OPEN_OK` 不变；测试文件已移出 overwrite（`qtprobe\vfs_hash_test.txt`）。
+  - GUI 空闲预建自动触发（V3test 探针）：`directory refreshed`（02:16:49.799）→ 300ms 计时 → `Updating VFS mappings...`（50.118）→ `VFS mappings updated (prebuild) ... 672ms`（50.790）；`bad_lines=0`、列宽基线不变。
+  - 说明/未验证：CLI 钩子用 sleep 模拟空闲等待，未做 GUI 实际点击 Launch 的自动测试（两者走同一 `prebuildVfsMapping → prebuildMapping → updateMapping` 路径）；游戏运行中 maptracker 改树触发代次递增的逻辑经代码审查（addFile/addDirectory/addChildNode/removeFromTree/clear/grow 保留+1），未用真实游戏进程触发验证。若用户在预建进行中点击 Launch，会等预建结束再校验（最坏约 650ms，接近原 550ms）；若预建后磁盘又变化，会多枚举一次再重建（约 +100ms）。`MO2_VFS_PREBUILD_TEST_MS` 仅测试钩子。
+- zip 重打（10:19:07，142.1 MB，149,053,050 B；`ModOrganizer.exe` 10:15:30、`usvfs_x64.dll` 10:10:55）：`test_zip39` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 4.06s（新 exe Defender 扫描）、热启动 0.48s（100ms 轮询）。
+- 提交：usvfs `b96650b`；mo2-mod `9869b80`；workspace 报告与 `patches/usvfs/` 同步。

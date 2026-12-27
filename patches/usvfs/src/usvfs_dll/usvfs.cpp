@@ -563,6 +563,7 @@ BOOL WINAPI usvfsGetVFSProcessList2(size_t* count, DWORD** buffer)
 
 void WINAPI usvfsClearVirtualMappings()
 {
+  context->redirectionTable().bumpGeneration();
   context->redirectionTable()->clear();
   context->inverseTable()->clear();
 }
@@ -1033,10 +1034,50 @@ struct BatchLinkEntry {
   bool inverse = false;
 };
 
+static constexpr unsigned long long kBatchHashSeedLo = 1469598103934665603ULL;
+static constexpr unsigned long long kBatchHashSeedHi = 0x27D4EB2F165667C5ULL;
+
+static inline void batchHashBytes(unsigned long long &lo, unsigned long long &hi,
+                                  const void *data, size_t len)
+{
+  const unsigned char *p = static_cast<const unsigned char *>(data);
+  for (size_t i = 0; i < len; ++i) {
+    lo = (lo ^ p[i]) * 1099511628211ULL;
+    hi = (hi ^ p[i]) * 0xC2B2AE3D27D4EB4FULL;
+  }
+}
+
+static inline void batchHashU32(unsigned long long &lo, unsigned long long &hi,
+                                unsigned int v)
+{
+  batchHashBytes(lo, hi, &v, sizeof(v));
+}
+
+static inline void batchHashEntry(unsigned long long &lo, unsigned long long &hi,
+                                  const BatchLinkEntry &e)
+{
+  batchHashU32(lo, hi, static_cast<unsigned int>(e.nameU8.size()));
+  batchHashBytes(lo, hi, e.nameU8.data(), e.nameU8.size());
+  batchHashU32(lo, hi, static_cast<unsigned int>(e.linkTarget.size()));
+  batchHashBytes(lo, hi, e.linkTarget.data(), e.linkTarget.size());
+  batchHashU32(lo, hi, e.parentSlot);
+  const unsigned char flags =
+      static_cast<unsigned char>((e.isDir ? 1 : 0) | (e.inverse ? 2 : 0));
+  batchHashBytes(lo, hi, &flags, 1);
+  if (e.inverse) {
+    batchHashU32(lo, hi, static_cast<unsigned int>(e.inverseDest.size()));
+    batchHashBytes(lo, hi, e.inverseDest.data(), e.inverseDest.size());
+  }
+  const unsigned char endMarker = 0x7F;
+  batchHashBytes(lo, hi, &endMarker, 1);
+}
+
 struct BatchEnumState {
   const std::vector<std::string> *skipDirectories = nullptr;
   const std::vector<std::string> *skipFileSuffixes = nullptr;
   std::vector<BatchLinkEntry> *entries = nullptr;
+  unsigned long long *hashLo = nullptr;
+  unsigned long long *hashHi = nullptr;
   struct ChildDir {
     std::wstring nameW;
     std::string nameU8;
@@ -1068,6 +1109,9 @@ static void batchEnumEntry(void *rawCtx, LPCWSTR fileName, size_t nameLen, ULONG
     e.isDir = true;
     e.parentSlot = c.currentSlot;
     e.linkTarget = c.sourceDirU8Slash + nameU8 + "\\";
+    if (c.hashLo) {
+      batchHashEntry(*c.hashLo, *c.hashHi, e);
+    }
     c.entries->push_back(std::move(e));
     const uint32_t slot = static_cast<uint32_t>(c.entries->size());
     c.childDirs.push_back({std::wstring(fileName, nameLen), nameU8, slot});
@@ -1084,6 +1128,9 @@ static void batchEnumEntry(void *rawCtx, LPCWSTR fileName, size_t nameLen, ULONG
       e.inverse = true;
       e.inverseDest = c.destDirU8Slash + nameU8;
     }
+    if (c.hashLo) {
+      batchHashEntry(*c.hashLo, *c.hashHi, e);
+    }
     c.entries->push_back(std::move(e));
   }
 }
@@ -1092,6 +1139,7 @@ static void enumerateDirBatch(HANDLE dirHandle, const std::wstring &sourceDirW,
                               const std::string &sourceDirU8Slash,
                               const std::string &destDirU8Slash, uint32_t currentSlot,
                               std::vector<BatchLinkEntry> &entries,
+                              unsigned long long &hashLo, unsigned long long &hashHi,
                               const std::vector<std::string> &skipDirectories,
                               const std::vector<std::string> &skipFileSuffixes)
 {
@@ -1099,6 +1147,8 @@ static void enumerateDirBatch(HANDLE dirHandle, const std::wstring &sourceDirW,
   state.skipDirectories = &skipDirectories;
   state.skipFileSuffixes = &skipFileSuffixes;
   state.entries = &entries;
+  state.hashLo = &hashLo;
+  state.hashHi = &hashHi;
   state.currentSlot = currentSlot;
   state.sourceDirU8Slash = sourceDirU8Slash;
   state.destDirU8Slash = destDirU8Slash;
@@ -1115,8 +1165,8 @@ static void enumerateDirBatch(HANDLE dirHandle, const std::wstring &sourceDirW,
         dirHandle, child.nameW.c_str(), child.nameW.size());
     if (childHandle != INVALID_HANDLE_VALUE) {
       enumerateDirBatch(childHandle, childSourceW, childSourceU8Slash,
-                        childDestU8Slash, child.slot, entries, skipDirectories,
-                        skipFileSuffixes);
+                        childDestU8Slash, child.slot, entries, hashLo, hashHi,
+                        skipDirectories, skipFileSuffixes);
       ::CloseHandle(childHandle);
     }
   }
@@ -1127,6 +1177,8 @@ struct BatchRequestData {
   std::wstring dest;
   unsigned int flags = 0;
   bool batchable = false;
+  unsigned long long hashLo = kBatchHashSeedLo;
+  unsigned long long hashHi = kBatchHashSeedHi;
   std::vector<BatchLinkEntry> entries;
 };
 
@@ -1134,6 +1186,9 @@ static void enumerateBatchRequest(BatchRequestData &req,
                                   const std::vector<std::string> &skipDirectories,
                                   const std::vector<std::string> &skipFileSuffixes)
 {
+  req.hashLo = kBatchHashSeedLo;
+  req.hashHi = kBatchHashSeedHi;
+  req.entries.clear();
   std::wstring findDir = req.source;
   if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
     findDir = LR"(\\?\)" + findDir;
@@ -1147,8 +1202,32 @@ static void enumerateBatchRequest(BatchRequestData &req,
   const std::string rootDestU8Slash =
       ush::string_cast<std::string>(req.dest.c_str(), ush::CodePage::UTF8) + "\\";
   enumerateDirBatch(h, req.source, rootSourceU8Slash, rootDestU8Slash, 0, req.entries,
-                    skipDirectories, skipFileSuffixes);
+                    req.hashLo, req.hashHi, skipDirectories, skipFileSuffixes);
   ::CloseHandle(h);
+}
+
+static unsigned long long g_lastBatchSigLo = 0;
+static unsigned long long g_lastBatchSigHi = 0;
+
+static inline unsigned long long batchMix64(unsigned long long x)
+{
+  x += 0x9E3779B97F4A7C15ULL;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+static void computeBatchSignature(const std::vector<BatchRequestData> &data, size_t count,
+                                  unsigned long long &sigLo, unsigned long long &sigHi)
+{
+  sigLo = 0;
+  sigHi = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const auto &req = data[i];
+    const unsigned long long cnt = static_cast<unsigned long long>(req.entries.size());
+    sigLo += batchMix64(req.hashLo ^ (cnt * 0x100000001B3ULL) ^ req.hashHi);
+    sigHi ^= batchMix64(req.hashHi + (cnt << 32) + req.hashLo + 0xA0761D6478BD642FULL);
+  }
 }
 
 BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *requests,
@@ -1310,6 +1389,7 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
             }
           }
         }
+        computeBatchSignature(data, count, g_lastBatchSigLo, g_lastBatchSigHi);
         context->updateParameters();
         return TRUE;
       } catch (const bip::bad_alloc &) {
@@ -1321,6 +1401,96 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
     }
   } catch (const std::exception &e) {
     spdlog::get("usvfs")->error("failed batch link: {}", e.what());
+    SetLastError(ERROR_INVALID_DATA);
+    return FALSE;
+  }
+}
+
+void WINAPI usvfsGetLastBatchSignature(unsigned long long *outLo, unsigned long long *outHi)
+{
+  if (outLo) {
+    *outLo = g_lastBatchSigLo;
+  }
+  if (outHi) {
+    *outHi = g_lastBatchSigHi;
+  }
+}
+
+unsigned long long WINAPI usvfsMappingGeneration()
+{
+  if (!context) {
+    return 0ULL;
+  }
+  return context->redirectionTable().generation();
+}
+
+BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatchSignature(
+    const usvfsDirLinkRequest *requests, size_t count, size_t threadCount,
+    unsigned long long *outLo, unsigned long long *outHi)
+{
+  if ((requests == nullptr && count > 0) || outLo == nullptr || outHi == nullptr) {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  if (count == 0) {
+    *outLo = 0;
+    *outHi = 0;
+    return TRUE;
+  }
+  try {
+    std::vector<BatchRequestData> data(count);
+    std::vector<size_t> indices;
+    indices.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      data[i].source = requests[i].source ? requests[i].source : L"";
+      data[i].dest = requests[i].destination ? requests[i].destination : L"";
+      data[i].flags = requests[i].flags;
+      const bool unsupported =
+          (requests[i].flags &
+           (LINKFLAG_FAILIFEXISTS | LINKFLAG_FAILIFSKIPPED | LINKFLAG_MONITORCHANGES)) != 0 ||
+          ((requests[i].flags & LINKFLAG_RECURSIVE) == 0);
+      data[i].batchable = !unsupported;
+      if (data[i].batchable) {
+        indices.push_back(i);
+      }
+    }
+    const auto skipDirectories = context->skipDirectories();
+    const auto skipFileSuffixes = context->skipFileSuffixes();
+    if (!indices.empty()) {
+      size_t workers = threadCount == 0 ? std::thread::hardware_concurrency() : threadCount;
+      workers = std::max<size_t>(1, std::min<size_t>(workers, indices.size()));
+      if (workers <= 1) {
+        for (size_t idx : indices) {
+          enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
+        }
+      } else {
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> pool;
+        pool.reserve(workers);
+        for (size_t t = 0; t < workers; ++t) {
+          pool.emplace_back([&]() {
+            for (;;) {
+              const size_t k = next.fetch_add(1, std::memory_order_relaxed);
+              if (k >= indices.size()) {
+                break;
+              }
+              enumerateBatchRequest(data[indices[k]], skipDirectories, skipFileSuffixes);
+            }
+          });
+        }
+        for (auto &th : pool) {
+          th.join();
+        }
+      }
+    }
+    unsigned long long lo = 0;
+    unsigned long long hi = 0;
+    computeBatchSignature(data, count, lo, hi);
+    *outLo = lo;
+    *outHi = hi;
+    return TRUE;
+  } catch (const std::exception &e) {
+    spdlog::get("usvfs")->error("failed batch signature: {}", e.what());
     SetLastError(ERROR_INVALID_DATA);
     return FALSE;
   }
