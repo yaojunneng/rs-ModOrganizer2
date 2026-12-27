@@ -655,3 +655,15 @@
   - CLI 正常/复用均 `MO2_EXIT=0`、`OPEN_OK`。
 - zip 重打（11:12:41，142.1 MB，149,053,635 B；`ModOrganizer.exe` 11:08:05 安全版、`usvfs_x64.dll` 11:10 新签名）：`test_zip46` 全新解压干净实例两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.78s / 热启动 0.47s（100ms 轮询）。
 - 提交：usvfs `d4fcf24`；workspace 报告与 `patches/usvfs/src/usvfs_dll/usvfs.cpp` 同步。清理：`ziptest46` 与旧 staging 入回收站，`test_zip45.ps1` 归档，日志归档，`qtprobe` 清空。
+### 阶段 6 更新 44：VFS 校验改为“仅哈希枚举”（Launch 校验 107–115ms → 57–59ms）（2026-12-27 上午）
+
+- 背景：更新 43 把签名条目哈希瘦身后校验仍 107–115ms；核查发现 `usvfsVirtualLinkDirectoriesStaticBatchSignature` 仍复用构建用 `enumerateBatchRequest`，会为 200,107 个条目分配并保存 `BatchLinkEntry`（`nameU8`/`linkTarget` 等约 40 万次堆字符串分配 + ~30MB 内存），而校验只需要哈希。
+- 改动（usvfs `a20d0a8`，`usvfs.cpp` +182/-7）：
+  - 新增“仅哈希枚举”路径 `hashBatchRequest → hashDirBatch → hashEnumEntry`：按与构建相同的相对句柄递归/遍历顺序，回调直接在栈缓冲 `char nameBuf[2048]` 做 UTF-16→UTF-8（ASCII/2/3/4 字节手写编码，遇到孤立代理回退 `WideCharToMultiByte`），检查跳过目录/后缀与 `shouldAddToInverseTree` 后直接 `batchHashEntryFields` 喂入请求哈希；不建 `BatchLinkEntry` 向量、不分配字符串。
+  - 请求根 `source/dest/flags` 哈希抽成公共 `initRequestHash`，构建与校验共用；条目数改用 `BatchRequestData::hashEntryCount`（构建时 = entries.size()，校验时 = 计数）参与 `computeBatchSignature`，保证与构建路径签名字节级一致。
+  - `usvfsVirtualLinkDirectoriesStaticBatchSignature` 的 worker 改调 `hashBatchRequest`。
+- 实测（V3test，`MO2_VFS_PREBUILD_TEST_MS=1200`，三轮）：`VFS mapping reused, validated 518 dirs and 5 files in 57 / 58 / 59ms`（改前 107–115ms，约省 50ms）；`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`。
+- 正确性：签名与构建路径一致（三轮复用均命中，含非 ASCII 文件名）；内容变化测试：预建 544ms 后向 overwrite 写文件 → Launch 校验不一致正常触发完整重建（769ms），`OPEN_OK` 不变；CLI 正常构建 534ms、`MO2_EXIT=0`。
+- 其他小优化（mo2-mod `b1b3f74`，`mainwindow.cpp`）：`refreshProfiles()/addProfile()` 用 `ui->profileBox` 直接访问替代 `findChild<QComboBox*>("profileBox")` 对象树查找，`refreshProfiles 6 → 5ms`。
+- zip 重打（11:18:35，142.2 MB，149,055,862 B；`ModOrganizer.exe` 11:14:55、`usvfs_x64.dll` 新仅哈希校验）：`test_zip47` 全新解压干净实例两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 6.07s（新 exe Defender 扫描 + 负载）/ 热启动 0.82s（100ms 轮询，负载波动）。
+- 提交：usvfs `a20d0a8`；mo2-mod `b1b3f74`；workspace 报告与 `patches/usvfs/src/usvfs_dll/usvfs.cpp` 同步。清理：`ziptest47` 与旧 staging 入回收站，`test_zip46.ps1` 归档，日志归档。

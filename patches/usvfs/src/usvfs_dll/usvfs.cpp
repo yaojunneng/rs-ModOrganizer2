@@ -1069,6 +1069,86 @@ static inline void batchHashEntry(unsigned long long &lo, unsigned long long &hi
   batchHashBytes(lo, hi, &endMarker, 1);
 }
 
+static size_t utf16ToUtf8Stack(LPCWSTR s, size_t len, char *out, size_t outCap)
+{
+  size_t outLen = 0;
+  for (size_t i = 0; i < len; ++i) {
+    const unsigned int cp = static_cast<unsigned int>(s[i]);
+    if (cp < 0x80) {
+      out[outLen++] = static_cast<char>(cp);
+    } else if (cp < 0x800) {
+      out[outLen++] = static_cast<char>(0xC0 | (cp >> 6));
+      out[outLen++] = static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp >= 0xD800 && cp <= 0xDBFF) {
+      if (i + 1 < len && s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+        const unsigned int low = static_cast<unsigned int>(s[i + 1]);
+        const unsigned int full = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+        out[outLen++] = static_cast<char>(0xF0 | (full >> 18));
+        out[outLen++] = static_cast<char>(0x80 | ((full >> 12) & 0x3F));
+        out[outLen++] = static_cast<char>(0x80 | ((full >> 6) & 0x3F));
+        out[outLen++] = static_cast<char>(0x80 | (full & 0x3F));
+        ++i;
+      } else {
+        goto fallback;
+      }
+    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+      goto fallback;
+    } else {
+      out[outLen++] = static_cast<char>(0xE0 | (cp >> 12));
+      out[outLen++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+      out[outLen++] = static_cast<char>(0x80 | (cp & 0x3F));
+    }
+  }
+  return outLen;
+fallback:
+  {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s, static_cast<int>(len), nullptr, 0,
+                                      nullptr, nullptr);
+    if (n <= 0 || static_cast<size_t>(n) > outCap) {
+      return 0;
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, static_cast<int>(len), out, n, nullptr, nullptr);
+    return static_cast<size_t>(n);
+  }
+}
+
+static inline void batchHashEntryFields(unsigned long long &lo, unsigned long long &hi,
+                                        const char *name, size_t nameLen,
+                                        uint32_t parentSlot, bool isDir, bool inverse)
+{
+  batchHashU32(lo, hi, static_cast<unsigned int>(nameLen));
+  batchHashBytes(lo, hi, name, nameLen);
+  batchHashU32(lo, hi, parentSlot);
+  const unsigned char flags =
+      static_cast<unsigned char>((isDir ? 1 : 0) | (inverse ? 2 : 0));
+  batchHashBytes(lo, hi, &flags, 1);
+  const unsigned char endMarker = 0x7F;
+  batchHashBytes(lo, hi, &endMarker, 1);
+}
+
+static bool hashNameInSkipSuffixes(const char *name, size_t len,
+                                   const std::vector<std::string> &skipSuffixes)
+{
+  for (const auto &suffix : skipSuffixes) {
+    if (suffix.size() <= len &&
+        _strnicmp(name + (len - suffix.size()), suffix.c_str(), suffix.size()) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool hashNameInSkipDirectories(const char *name, size_t len,
+                                      const std::vector<std::string> &skipDirectories)
+{
+  for (const auto &dir : skipDirectories) {
+    if (dir.size() == len && _strnicmp(name, dir.c_str(), len) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 struct BatchEnumState {
   const std::vector<std::string> *skipDirectories = nullptr;
   const std::vector<std::string> *skipFileSuffixes = nullptr;
@@ -1176,16 +1256,15 @@ struct BatchRequestData {
   bool batchable = false;
   unsigned long long hashLo = kBatchHashSeedLo;
   unsigned long long hashHi = kBatchHashSeedHi;
+  unsigned long long hashEntryCount = 0;
   std::vector<BatchLinkEntry> entries;
 };
 
-static void enumerateBatchRequest(BatchRequestData &req,
-                                  const std::vector<std::string> &skipDirectories,
-                                  const std::vector<std::string> &skipFileSuffixes)
+static void initRequestHash(BatchRequestData &req)
 {
   req.hashLo = kBatchHashSeedLo;
   req.hashHi = kBatchHashSeedHi;
-  req.entries.clear();
+  req.hashEntryCount = 0;
   batchHashU32(req.hashLo, req.hashHi, static_cast<unsigned int>(req.source.size()));
   batchHashBytes(req.hashLo, req.hashHi, req.source.data(),
                  req.source.size() * sizeof(wchar_t));
@@ -1193,6 +1272,14 @@ static void enumerateBatchRequest(BatchRequestData &req,
   batchHashBytes(req.hashLo, req.hashHi, req.dest.data(),
                  req.dest.size() * sizeof(wchar_t));
   batchHashU32(req.hashLo, req.hashHi, req.flags);
+}
+
+static void enumerateBatchRequest(BatchRequestData &req,
+                                  const std::vector<std::string> &skipDirectories,
+                                  const std::vector<std::string> &skipFileSuffixes)
+{
+  initRequestHash(req);
+  req.entries.clear();
   std::wstring findDir = req.source;
   if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\)")) {
     findDir = LR"(\\?\)" + findDir;
@@ -1207,6 +1294,94 @@ static void enumerateBatchRequest(BatchRequestData &req,
       ush::string_cast<std::string>(req.dest.c_str(), ush::CodePage::UTF8) + "\\";
   enumerateDirBatch(h, req.source, rootSourceU8Slash, rootDestU8Slash, 0, req.entries,
                     req.hashLo, req.hashHi, skipDirectories, skipFileSuffixes);
+  req.hashEntryCount = static_cast<unsigned long long>(req.entries.size());
+  ::CloseHandle(h);
+}
+
+struct HashEnumState {
+  const std::vector<std::string> *skipDirectories = nullptr;
+  const std::vector<std::string> *skipFileSuffixes = nullptr;
+  unsigned long long *hashLo = nullptr;
+  unsigned long long *hashHi = nullptr;
+  uint32_t currentSlot = 0;
+  uint32_t *entryCounter = nullptr;
+  struct ChildDir {
+    std::wstring nameW;
+    uint32_t slot = 0;
+  };
+  std::vector<ChildDir> childDirs;
+};
+
+static void hashEnumEntry(void *rawCtx, LPCWSTR fileName, size_t nameLen, ULONG attributes)
+{
+  auto &c = *static_cast<HashEnumState *>(rawCtx);
+  if (nameLen == 1 && fileName[0] == L'.') {
+    return;
+  }
+  if (nameLen == 2 && fileName[0] == L'.' && fileName[1] == L'.') {
+    return;
+  }
+  char nameBuf[2048];
+  const size_t nameLenU8 = utf16ToUtf8Stack(fileName, nameLen, nameBuf, sizeof(nameBuf));
+  if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+    if (hashNameInSkipDirectories(nameBuf, nameLenU8, *c.skipDirectories)) {
+      return;
+    }
+    ++(*c.entryCounter);
+    batchHashEntryFields(*c.hashLo, *c.hashHi, nameBuf, nameLenU8, c.currentSlot, true, false);
+    c.childDirs.push_back({std::wstring(fileName, nameLen), *c.entryCounter});
+  } else {
+    if (hashNameInSkipSuffixes(nameBuf, nameLenU8, *c.skipFileSuffixes)) {
+      return;
+    }
+    ++(*c.entryCounter);
+    const bool inverse = shouldAddToInverseTree(std::string_view(nameBuf, nameLenU8));
+    batchHashEntryFields(*c.hashLo, *c.hashHi, nameBuf, nameLenU8, c.currentSlot, false,
+                         inverse);
+  }
+}
+
+static void hashDirBatch(HANDLE dirHandle, uint32_t currentSlot, uint32_t &entryCounter,
+                         unsigned long long &hashLo, unsigned long long &hashHi,
+                         const std::vector<std::string> &skipDirectories,
+                         const std::vector<std::string> &skipFileSuffixes)
+{
+  HashEnumState state;
+  state.skipDirectories = &skipDirectories;
+  state.skipFileSuffixes = &skipFileSuffixes;
+  state.hashLo = &hashLo;
+  state.hashHi = &hashHi;
+  state.currentSlot = currentSlot;
+  state.entryCounter = &entryCounter;
+  state.childDirs.reserve(8);
+  winapi::ex::wide::quickForEachFileInHandle(dirHandle, &state, &hashEnumEntry);
+  for (const auto &child : state.childDirs) {
+    HANDLE childHandle = winapi::ex::wide::openRelativeDirectoryForEnumeration(
+        dirHandle, child.nameW.c_str(), child.nameW.size());
+    if (childHandle != INVALID_HANDLE_VALUE) {
+      hashDirBatch(childHandle, child.slot, entryCounter, hashLo, hashHi, skipDirectories,
+                   skipFileSuffixes);
+      ::CloseHandle(childHandle);
+    }
+  }
+}
+
+static void hashBatchRequest(BatchRequestData &req,
+                             const std::vector<std::string> &skipDirectories,
+                             const std::vector<std::string> &skipFileSuffixes)
+{
+  initRequestHash(req);
+  std::wstring findDir = req.source;
+  if (findDir.length() >= MAX_PATH && !ush::startswith(findDir.c_str(), LR"(\\?\\)")) {
+    findDir = LR"(\\?\\)" + findDir;
+  }
+  HANDLE h = winapi::ex::wide::openDirectoryForEnumeration(findDir.c_str());
+  if (h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  uint32_t counter = 0;
+  hashDirBatch(h, 0, counter, req.hashLo, req.hashHi, skipDirectories, skipFileSuffixes);
+  req.hashEntryCount = static_cast<unsigned long long>(counter);
   ::CloseHandle(h);
 }
 
@@ -1228,7 +1403,7 @@ static void computeBatchSignature(const std::vector<BatchRequestData> &data, siz
   sigHi = 0;
   for (size_t i = 0; i < count; ++i) {
     const auto &req = data[i];
-    const unsigned long long cnt = static_cast<unsigned long long>(req.entries.size());
+    const unsigned long long cnt = req.hashEntryCount;
     sigLo += batchMix64(req.hashLo ^ (cnt * 0x100000001B3ULL) ^ req.hashHi);
     sigHi ^= batchMix64(req.hashHi + (cnt << 32) + req.hashLo + 0xA0761D6478BD642FULL);
   }
@@ -1465,7 +1640,7 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatchSignature(
       workers = std::max<size_t>(1, std::min<size_t>(workers, indices.size()));
       if (workers <= 1) {
         for (size_t idx : indices) {
-          enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
+          hashBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
         }
       } else {
         std::atomic<size_t> next{0};
@@ -1478,7 +1653,7 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatchSignature(
               if (k >= indices.size()) {
                 break;
               }
-              enumerateBatchRequest(data[indices[k]], skipDirectories, skipFileSuffixes);
+              hashBatchRequest(data[indices[k]], skipDirectories, skipFileSuffixes);
             }
           });
         }
