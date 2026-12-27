@@ -784,3 +784,11 @@
 - 实测：CLI `T` 行 3 轮 `clean_ms=0.000`，`add_ms 93.9 / 93.8 / 91.3`、`total_ms 95.5 / 95.2 / 92.7ms`；应用内 `MO2CORE_TRACE_FILE` 2 轮：`binary export total 115.3 / 119.2ms`（build_tree 100.3 / 103.5，walk 65.4 / 68.0，merge 31.7 / 32.2，serialize 5.8 / 6.1，drop 9.2 / 9.6）；探针 `scan 116.0 / 120.1ms`、`tree 101.2 / 98.8ms`、`steal+bsa 70.3 / 72.8ms`、`refresh 451 / 324ms`（第 1 轮 refresh 含负载毛刺，rust 内部合计 287.5 / 291.7ms）。
 - zip 重打（12:49:44，142.5 MB，149,065,212 B；含 `b01b303` 版 `mo2core.dll` 349,184 B）：`test_zip56` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.55s。
 - 提交：rust-mo2 `b01b303`；workspace 同步本报告。清理：`qtprobe` 归档 `qtprobe_rust_skipclean`；日志归档 `install_logs_final15`；`test_zip55.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest56`、`dist\_old_staging_v6_124927`、`rust-mo2/target` 入回收站。
+
+### 阶段 6 更新 54：VFS 预建提前到首帧后的实验（被刷新锁阻塞，无收益，已回退）（2026-12-27 中午）
+
+- 全链路时间线（归档探针日志）：首帧约 0.36–0.55s、刷新完成约 0.54–0.75s、VFS 预建约在刷新后 50–80ms 启动、完成约 1.17–1.39s；**VFS 预建 537–575ms 是启动到“可点击 Launch（校验复用）”最大的剩余等待**。
+- 实验：新增 `MO2_VFS_EARLY` 开关，在 `MainWindow::paintEvent` 首次绘制后 `singleShot(0)` 直接调用 `prebuildVfsMapping()`，并让 `directoryStructureReady` 的 50ms 定时器跳过，期望预建与刷新尾部重叠（刷新基于 16 线程低于普通优先级，预建 12 线程）。
+- 测量（带临时日志）：`firstPaint 35.804` → 环境变量判断为 true → 0ms 定时器直到 `35.884` 才触发（+80ms 事件循环延后）→ `prebuildVfsMapping()` 内的 `fileMapping()` 阻塞到 `36.068`（+184ms，直到 rust refresher `35.998` / refresh 结束 `36.000` 才返回）→ `Updating VFS mappings... 36.069` → 完成 `36.631`。对比正常路径（refresh 结束后 50ms 定时器：vfsStart ≈ +50–80ms、完成 ≈ 36.58s），**没有任何提前，反而把主线程首帧后阻塞约 184ms**。原因：`fileMapping()` 访问 profile/ModInfo 状态时与进行中的目录刷新共享锁，被刷新阻塞。
+- 结论：VFS 预建不能在目录刷新完成前启动；已全部回退（`mainwindow.cpp` 恢复为 mo2-mod `4c17694` 版本并 touch 强制重编，确认新 exe 不含 `MO2_VFS_EARLY` 字符串；探针 `185408 files, 0 bad lines, refresh 327ms, prebuild 537ms`）。
+- 状态：无代码提交；zip56（149,065,212 B，mo2core `b01b303`）保持有效；清理：日志 → `install_logs_final16`，qtprobe → `qtprobe_vfs_early`，`mod_meta_cache.dat` 归 `cache_backup`。后续若要压缩“启动→Launch 就绪”，只剩 VFS 预建内部（usvfs 共享内存树 537–575ms；历史尝试并行插入/父节点缓存均无收益）或进一步降低刷新耗时。
