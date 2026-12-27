@@ -602,3 +602,10 @@
   - 说明/未验证：CLI 钩子用 sleep 模拟空闲等待，未做 GUI 实际点击 Launch 的自动测试（两者走同一 `prebuildVfsMapping → prebuildMapping → updateMapping` 路径）；游戏运行中 maptracker 改树触发代次递增的逻辑经代码审查（addFile/addDirectory/addChildNode/removeFromTree/clear/grow 保留+1），未用真实游戏进程触发验证。若用户在预建进行中点击 Launch，会等预建结束再校验（最坏约 650ms，接近原 550ms）；若预建后磁盘又变化，会多枚举一次再重建（约 +100ms）。`MO2_VFS_PREBUILD_TEST_MS` 仅测试钩子。
 - zip 重打（10:19:07，142.1 MB，149,053,050 B；`ModOrganizer.exe` 10:15:30、`usvfs_x64.dll` 10:10:55）：`test_zip39` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 4.06s（新 exe Defender 扫描）、热启动 0.48s（100ms 轮询）。
 - 提交：usvfs `b96650b`；mo2-mod `9869b80`；workspace 报告与 `patches/usvfs/` 同步。
+### 阶段 6 更新 38：空闲 VFS 预建延迟 300ms → 50ms（2026-12-27 上午）
+
+- 动机：更新 37 的 VFS 预建原先在 `directoryStructureReady` 后 300ms 才启动（探针：首帧后 ~0.93s 起、~1.28s 完成），用户较快点击 Launch 时容易还在预建中（需要等待剩余预建再校验）。把触发延迟缩到 50ms，让预建更早完成，提高“点击 Launch 直接校验复用”的命中率。
+- 改动（mo2-mod `6674287`，`mainwindow.cpp` +4/-2）：`directoryStructureReady` 的 `QTimer::singleShot(300 → 50)`；其余逻辑不变（有游戏进程运行时跳过、`updateMapping` 仍 join 预建并校验签名/代次，变化即重建）。
+- 实测（V3test GUI 探针）：`directory refreshed, finishing up`（40.664）→ `Updating VFS mappings...`（40.810，+146ms；此前 +319ms）→ `VFS mappings updated (prebuild), linked 518 dirs and 5 files in 617ms`（41.428）；预建完成距首帧 40.418 为 **1.01s**（此前 1.28s）；`MainWindow setup 136ms`、`bad_lines=0`、列宽基线不变。
+- zip 重打（10:22:22，142.1 MB，149,053,049 B；`ModOrganizer.exe` 10:21:21）：`test_zip40` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.98s / 热启动 0.54s（100ms 轮询）。
+- 提交：mo2-mod `6674287`；workspace 报告同步。
