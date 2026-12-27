@@ -900,3 +900,9 @@
   - 默认开启；`MO2_NO_BACKGROUND_ON_RUN=1` 或 `MO2_BACKGROUND_ON_RUN=0` 关闭；仅 GUI 主窗口可见时生效（CLI 无窗口不触发）；日志输出 `background run mode: minimized=..., priority ... -> below normal, working set trimmed` / `background run mode: restored window and priority`。
 - 进度条说明：用户澄清只需要“心安”的进度提示、不要求恢复逐条映射；临时修改（恢复原版逐条 `QProgressDialog`、移除预建/缓存）已全部 `git restore` 回退，保留批处理/后台预建/签名复用与 >2048 映射时的进度框。
 - 验证：`dep_build.ps1 -Dep modorganizer` 构建 `DEP_OK`；GUI 启动探针正常（MainWindow setup 122ms、rust refresher 185408 files 0 bad lines）；CLI VFS 回归 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`（VFS mapping 633ms）；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 已更新为含此功能的构建（SHA256 `AA99D7E28085E8C859253E407D5B863BDAC8ED50049EA981EBA01EEE3411AED2`）。该模式尚未做 GUI 自动化点击 Run 的端到端验证，需用户实测启动 SKSE 时观察 MO2 是否最小化、游戏退出后恢复。
+
+### 阶段 6 更新 65：回退“启动游戏后 MO2 退居后台”实验功能（2026-12-27 下午）
+
+- 实测：加入后台驻留功能后，V3 SKSE 启动在加载阶段（约 20–25 s）自动崩回桌面，连续两次 Dump Diver 捕获同一签名：`0x40000015` pure virtual call 于 `NiSourceTexture::__vecDtor+0x3c`，崩溃线程（主线程）栈为 `exit → execute_onexit_table → SkyrimSE+0xe56bfa → NiSourceTexture::__vecDtor`，无 `usvfs_x64.dll`；`PGLite.log` 同刻报 18 条 `textures\mn_footprints\*.dds` 处理失败，但正常启动时也有同样 18 条，不是区别因素。
+- A/B 隔离：保持同一 `usvfs_x64.dll`（修复版）、同一 `ModOrganizer.ini` 与 V3 数据，将本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 换回无后台功能的 `v2.5.2-rs-beta.2` 版本（SHA256 `7BE71B2087A32037...`）后，SKSE 正常加载到主菜单（PGLite ready、`The main menu was held for 650 ms`），不再崩溃。
+- 处理：按用户“做不了就算了”的要求整体回退该实验功能；`components/organizer/src/processrunner.cpp` 恢复到 `f5642ad` 状态（移除 `BackgroundLauncherGuard`），README / ARCHITECTURE 移除 `MO2_NO_BACKGROUND_ON_RUN` 与后台驻留说明；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 保持 beta.2 无后台版本（稳定，可正常进游戏）。具体是“最小化窗口/降优先级/修剪工作集”哪一项触发启动崩未继续深究。

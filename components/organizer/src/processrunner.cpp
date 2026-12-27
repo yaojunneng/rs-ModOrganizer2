@@ -7,8 +7,6 @@
 #include <iplugingame.h>
 #include <log.h>
 #include <report.h>
-#include <QPointer>
-#include <QWidget>
 
 using namespace MOBase;
 
@@ -55,96 +53,6 @@ void adjustForVirtualized(const IPluginGame* game, spawn::SpawnParameters& sp,
     sp.currentDirectory.setPath(QCoreApplication::applicationDirPath());
   }
 }
-
-namespace {
-
-bool backgroundOnRunEnabled()
-{
-  if (qEnvironmentVariableIsSet("MO2_NO_BACKGROUND_ON_RUN")) {
-    return false;
-  }
-  const QString v = qEnvironmentVariable("MO2_BACKGROUND_ON_RUN");
-  if (!v.isEmpty()) {
-    return v != "0";
-  }
-  return true;
-}
-
-// Experimental: while a launched program/game is running, move the Mod
-// Organizer window to the background (minimized), lower our process priority
-// and trim our working set; restore the window/priority once the wait ends.
-// Opt out with MO2_NO_BACKGROUND_ON_RUN=1 (or MO2_BACKGROUND_ON_RUN=0).
-class BackgroundLauncherGuard
-{
-public:
-  explicit BackgroundLauncherGuard(IUserInterface* ui) : m_ui(ui) {}
-
-  // Call once the lock session exists / right before waiting; record state and
-  // move the window to the background.
-  void enter()
-  {
-    if (m_entered || !backgroundOnRunEnabled() || !m_ui) {
-      return;
-    }
-    QWidget* w = m_ui->mainWindow();
-    if (!w || !w->isVisible()) {
-      return;
-    }
-    m_entered = true;
-    m_window = w;
-    m_wasMinimized = w->isMinimized();
-    m_wasMaximized = w->isMaximized() || w->isFullScreen();
-    m_prevPriority = ::GetPriorityClass(::GetCurrentProcess());
-    if (!m_wasMinimized) {
-      w->showMinimized();
-      m_minimized = true;
-    }
-    if (m_prevPriority != 0) {
-      ::SetPriorityClass(::GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-      m_priorityChanged = true;
-    }
-    ::SetProcessWorkingSetSize(::GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
-    log::debug("background run mode: minimized={}, priority 0x{:x} -> below normal, working set trimmed",
-               m_minimized, static_cast<unsigned long>(m_prevPriority));
-  }
-
-  ~BackgroundLauncherGuard()
-  {
-    if (!m_entered) {
-      return;
-    }
-    if (m_priorityChanged && m_prevPriority != 0) {
-      ::SetPriorityClass(::GetCurrentProcess(), m_prevPriority);
-    }
-    if (m_window) {
-      if (m_minimized && m_window->isMinimized()) {
-        if (m_wasMaximized) {
-          m_window->showMaximized();
-        } else {
-          m_window->showNormal();
-        }
-        m_window->raise();
-        m_window->activateWindow();
-      }
-      log::debug("background run mode: restored window and priority");
-    }
-  }
-
-  BackgroundLauncherGuard(const BackgroundLauncherGuard&) = delete;
-  BackgroundLauncherGuard& operator=(const BackgroundLauncherGuard&) = delete;
-
-private:
-  IUserInterface* m_ui = nullptr;
-  QPointer<QWidget> m_window;
-  DWORD m_prevPriority = 0;
-  bool m_entered = false;
-  bool m_minimized = false;
-  bool m_wasMinimized = false;
-  bool m_wasMaximized = false;
-  bool m_priorityChanged = false;
-};
-
-}  // namespace
 
 std::optional<ProcessRunner::Results> singleWait(HANDLE handle, DWORD pid)
 {
@@ -976,31 +884,22 @@ ProcessRunner::Results ProcessRunner::postRun()
 
   auto r = Error;
 
-  {
-    // Experimental "launcher goes to background while the game runs" mode:
-    // minimize the main window, lower priority and trim working set while we
-    // wait, restoring everything once the process is done.
-    BackgroundLauncherGuard backgroundGuard(m_ui);
-
-    if (mustWait && m_lockReason == UILocker::PreventExit && !lockEnabled) {
-      // this happens when running shortcuts and locking is disabled
-      //
-      // MO must stay alive until all processes are dead or child processes
-      // may not get hooked properly, but the user has disabled locking the ui
-      //
-      // this is a bit of an edge case, but that means the user wants to run
-      // shortcuts without seeing the lock dialog, so allow them to do that
-      //
-      // MO will be running in the background with no visual feedback, but that's
-      // how it is
-      backgroundGuard.enter();
-      r = waitForProcess(m_handle.get(), &m_exitCode, nullptr);
-    } else {
-      withLock([&](auto& ls) {
-        backgroundGuard.enter();
-        r = waitForProcess(m_handle.get(), &m_exitCode, &ls);
-      });
-    }
+  if (mustWait && m_lockReason == UILocker::PreventExit && !lockEnabled) {
+    // this happens when running shortcuts and locking is disabled
+    //
+    // MO must stay alive until all processes are dead or child processes
+    // may not get hooked properly, but the user has disabled locking the ui
+    //
+    // this is a bit of an edge case, but that means the user wants to run
+    // shortcuts without seeing the lock dialog, so allow them to do that
+    //
+    // MO will be running in the background with no visual feedback, but that's
+    // how it is
+    r = waitForProcess(m_handle.get(), &m_exitCode, nullptr);
+  } else {
+    withLock([&](auto& ls) {
+      r = waitForProcess(m_handle.get(), &m_exitCode, &ls);
+    });
   }
 
   if (shouldRefresh(r)) {

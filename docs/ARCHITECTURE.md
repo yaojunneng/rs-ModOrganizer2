@@ -103,7 +103,6 @@ C++ 构造 active origins（game Data 优先 + enabled mods 按优先级 + Overw
 - **splash 提前显示**：`MOApplication::setup()` 读完 settings 后即用预解码 WIC 图显示 `MOSplash`（`QLabel` 半透明 topmost 居中，`activateWindow` 保持原样）；`run()` 复用该 splash。
 - **延后诊断/注册**：`registerAsNXMHandler(false)` 延后 200ms；环境/OpenSSL 版本诊断延后 3500ms；`QProgressDialog` 仅在 mapping>2048 构造；WebEngine `defaultProfile()` 延迟到首次真正创建 WebEngine 视图前（`webengineprofileconfig.h`）。
 - **主线程提权**：`MainWindow` 构造开始保存 `GetThreadPriority` 并设为 `THREAD_PRIORITY_ABOVE_NORMAL`，首帧 `paintEvent` 恢复；刷新 worker 在启动期保持低于普通优先级（`mo2core_set_worker_priority(-1)` / usvfs 不抢主线程）。
-- **后台驻留（实验性，默认开启）**：`ProcessRunner::postRun()` 在等待游戏进程期间用 `BackgroundLauncherGuard`（`processrunner.cpp`）记录主窗口状态与 `GetPriorityClass`，在 UILocker 锁会话建立后、进入等待前调用 `showMinimized()` 把 MO2 退到后台，设置 `BELOW_NORMAL_PRIORITY_CLASS` 并调用 `SetProcessWorkingSetSize(-1,-1)` 修剪工作集；等待结束后恢复原优先级，并按之前状态 `showMaximized()`/`showNormal()` + `raise()`/`activateWindow()`。仅当 GUI 主窗口可见时生效（CLI 无窗口不触发）；`MO2_NO_BACKGROUND_ON_RUN=1` 或 `MO2_BACKGROUND_ON_RUN=0` 关闭。
 
 ## 7. 关键文件索引
 
