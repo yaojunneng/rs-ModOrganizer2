@@ -616,3 +616,11 @@
 - 实测（V3test 探针，第二轮正常启动）：`splash@~79ms`（settings 79ms）、`mime warm-up finished` 在插件早期完成、`font warm-up finished` 在插件结束前 ~24ms 完成（不再进入 OrganizerCore setup）；`plugins 123ms`、`updateFromDisc create 51ms`、`MainWindow setup 121ms`、**首个首帧距日志起点 439ms**（此前同负载 475ms）；`bad_lines=0`、列宽基线 `[263,120,80,0,64,0,0,159,0,53,0]` 不变。新建 exe 首轮仍受 Defender 冷扫描影响（firstPaint 659ms）。
 - zip 重打（10:25:31，142.1 MB，149,053,156 B；`ModOrganizer.exe` 10:24:22）：`test_zip41` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.88s / 热启动 0.47s（100ms 轮询）。
 - 提交：mo2-mod `bcc23c2`；workspace 报告同步。
+### 阶段 6 更新 40：nxm handler 注册延后到首帧后（2026-12-27 上午）
+
+- 背景：showEvent 中 `registerAsNXMHandler(false)` 通过 `QProcess::startDetached` 启动 `nxmhandler.exe`，稳定占 4ms 首帧关键路径；它只刷新 `nxm://` 协议注册，旧注册在启动期间仍有效，UI 不依赖其结果。
+- 改动（mo2-mod `da28586`，`mainwindow.cpp`）：把 `registerAsNXMHandler(false)` 改为 `QTimer::singleShot(200, this, ...)`，在首帧后执行；`restoreIndex` 保持原位。`showEvent settings-restore+nxm: 4ms → 0ms`。
+- 实测（V3test 探针，第二轮正常启动）：`settings 66ms`、`plugins 116ms`、`updateFromDisc create 50ms`、`MainWindow setup 118ms`（`show 61ms`）、`firstPaint@407ms`（前一轮正常 410ms）、`bad_lines=0`、列宽基线不变；延迟 200ms 后 nxmhandler 正常启动（无 `failed to start nxm handler` 日志）。
+- 清理后同步：E 盘根旧 test_zip41 移入归档；测试生成的 `_old_staging_v6_103841` 与 `ziptest42` 移入回收站，保持构建区整洁。
+- zip 重打（10:38:52，142.1 MB，149,053,279 B；`ModOrganizer.exe` 10:37:37）：`test_zip42` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.77s / 热启动 0.48s（100ms 轮询）。
+- 提交：mo2-mod `da28586`；workspace 报告同步。
