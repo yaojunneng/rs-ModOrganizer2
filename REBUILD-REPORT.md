@@ -696,3 +696,16 @@
 - zip 重打（11:58:34，142.5 MB，149,389,411 B；`ModOrganizer.exe` 11:46:08、新 `runner.dll`/patch 后 `mobase`、精简后的 PyQt6 `__init__.py`）：`test_zip49` 全新解压两轮 `X_EXIT=0`、`alive=True`、标题正常、`bad_lines=0`，冷启动 1.91s / 热启动 0.57s（100ms 轮询）。
 - 提交：plugin_python `2ae5b33`；mo2-mod `4b02fdf`；usvfs 保持 `a20d0a8`；workspace 新增 `patches/plugins/plugin_python/src/runner/pythonrunner.cpp`、`patches/python/PyQt6/__init__.py` 并同步本报告。清理：`ziptest49` 与 `dist\_old_staging_v6_115823` 入回收站；旧 `old_MO2-*.zip`、`test_zip48.ps1`、`probe_startup_py.ps1`、`vfs_lookup_result.txt(.old)` 归档；`qtprobe` 探针归档 `qtprobe_pypreinit`；日志归档 `install_logs_final7`；`mod_meta_cache.dat` 归 `cache_backup`；崩溃 dmp 归档。
 - 未验证/风险提示：未做 GUI 内交互（DDS 预览懒加载、BAIN Wizard 对话框仅验证到插件加载）；未在真实 V3 实例运行。PyQt6 模块现于 worker 线程导入（`QApplication` 已在主线程创建，Qt 对象仍只在主线程创建）；若个别 Python 插件出现线程亲和问题，可设 `MO2_NO_PYPREINIT=1` 关闭预初始化回退原路径。预初始化失败回退分支未人为触发测试；用户禁用 Python Proxy 时后台仍会预初始化解释器（无界面影响）。
+
+### 阶段 6 更新 47：首帧期 UI 线程临时提权（首个窗口画面 ~413ms → ~365ms）（2026-12-27 中午）
+
+- 背景：首帧前主线程（MainWindow 构造 → show → 首次 paint）与 16 线程 Rust 刷新器（低于普通优先级、运行在 12 逻辑核机器上）重叠；V3test 首帧时间存在明显抖动。
+- 本轮试验与结论（均已回退无效项）：
+  - 延迟 `tryCreateTaskbar()` 到首帧后：ctor 的 `toolbar` 从 14ms 降到 0ms（其中 13ms 是 `winId()` 提前创建原生窗口、0.9ms 是 COM），但原生窗口创建被 `show()` 吸收；A/B `firstPaint` 中位 ~385 vs ~394ms，配对 6/11 胜，噪声内不成立，已回退。
+  - 延迟 `installer_fomod_csharp` 的 `CSharp::init()`（其中的 WinForms `Application::EnableVisualStyles` 看似占 30ms）：独立探针发现 `QPluginLoader::instance()` 加载该 C++/CLI DLL 首次就要 26.46ms（第 2 次 0.11ms），即成本来自 CLR 初始化本身而非 `CSharp::init()`；MO2 内该插件间隙仍 28–45ms，无收益，已回退（`csharp_interface`/`installer_fomod_csharp.cpp` 已还原并重编）。
+  - 把初始刷新推迟到首帧之后（env 开关实验）：`firstPaint` 386–439 → 334–346ms（约 −40–50ms），但 `refreshEnd` 602–663 → 727–780ms、`vfsEnd` 1308–1317 → 1363–1402ms（就绪与 VFS 预建晚 ~55–90ms），取舍不佳，未保留。
+  - **最终采用**：`MainWindow` 构造函数开头保存并设置主线程 `THREAD_PRIORITY_ABOVE_NORMAL`，在 `paintEvent` 首次绘制后恢复为原优先级（`m_PrevThreadPriority`）；刷新线程维持低于普通优先级。交替 A/B（同一构建、4 对）：`firstPaint` 对照 472/366/413/414ms vs 提权 373/365/366/365ms，`refreshEnd`（579–621 vs 575–604ms）与 `vfsEnd`（1199–1348 vs 1226–1365ms）基本不变。
+- 实测（最终构建、无实验环境变量）：GUI 探针 `firstPaint` 353 / 376ms（另一次 413ms，负载波动；重编后首轮 639ms 为新 exe Defender 冷扫描），`bad_lines=0`；CLI 正常 2 轮 `MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`VFS mappings updated 546/612ms`；预建复用 `prebuild 580ms` → `VFS mapping reused ... 61ms`、`OPEN_OK`、`MO2_EXIT=0`。
+- zip 重打（12:23:01，142.5 MB，149,063,967 B；`ModOrganizer.exe` 12:22:50）：`test_zip51` 全新解压两轮 `X_EXIT=0`、`alive=True`、标题正常、`bad_lines=0`，冷启动 1.82s / 热启动 0.65s。
+- 提交：mo2-mod 新提交（`mainwindow.h/.cpp` 提权与恢复）；workspace 同步本报告。清理：`ziptest51`、`dist\_old_staging_v6_122249` 入回收站；`test_zip49/50.ps1`、旧 `old_MO2-*.zip`、探针、`vfs_lookup_result.txt(.old)`、日志（`install_logs_final9`）、`mod_meta_cache.dat` 归档。
+- 方向记录：用户确认“本来就是局部重写，用 Rust 重写最慢的部分就行”——维持原版 MO2 C++ 外壳 + Rust 热路径路线；后续优先用 Rust 覆盖剩余最慢模块（本轮插桩确认：`toolbar` 内 14ms 为 `tryCreateTaskbar`；`show()` 与首帧前 22–31ms 主要为 Qt 事件循环/布局/绘制，无单点大头）。
