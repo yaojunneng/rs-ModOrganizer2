@@ -470,3 +470,12 @@
 - 其他试验（均已回退/仅诊断）：把 fileTree 预取线程从 4 调到 6/8/12 在预解析后仍无收益且波动更大；临时跳过 meta.ini 解析能把 pre 阶段从 30ms 降到 9ms，但 createFrom 因树预取并发争用涨到 66ms，总 create 只省 ~5–7ms，未改写 QSettings 解析（meta.ini 含引号/转义/数组/QVariant 复杂格式，替换风险高于收益）。
 - zip 重打（07:56:11，142.1 MB，149,029,162 B）：\`test_zip28\` 全新解压两轮 \`bad_lines=0\`，首次冷启动 9.02s（新 exe 的 Defender 扫描抖动），第二轮热启动 **0.55s**。
 - 提交：mo2-mod \`295d8e6\`；workspace 报告同步。
+
+### 阶段 6 更新 25：splash PNG 后台解码（2026-12-27 清晨）
+
+- 字体预热、meta 预解析等之后，`MOSplash` 构造里 `QPixmap(splashPath)` 的 PNG 解码仍是 `splash timing: pixmap 13–15ms` 的主线程阻塞；splash 构造发生在 `MainWindow` 创建之前，属于关键路径。
+- 改动（mo2-mod `45ec4af`，`moapplication.h/.cpp`，+38/-4 行）：在 `MOApplication::setup()` 读完设置后起后台线程，用 `QImage(splashPath)` 解码实例目录的 `splash.png`（仅当 `useSplash()` 且文件存在）；`setup()` 返回前 join；`MOSplash` 增加可选预解码参数，路径匹配且图像有效时用 `QPixmap::fromImage()`，路径不一致时回退原 `QPixmap(splashPath)`；保留 `MO2_NO_SPLASH_WARM` 环境开关用于 A/B。
+- 实测（三轮交替 A/B）：`splash timing: pixmap` **13–14ms → 3–4ms**；日志起点到 `window show timing` **538–539ms（预热） vs 548–563ms（关闭）**；到 `MainWindow first paint` **559–560ms vs 561–579ms**（净省约 7–10ms）；视觉渲染与原来一致（`QPixmap::fromImage(QImage(path))` 与 `QPixmap(path)` 同源），`error_lines=0`、列宽基线不变。
+- 其他试验（已回退）：把 fileTree 预取线程块提前到 meta 预读之前并行启动（`create` 65–80ms vs 原 65–79ms，无收益，CPU 争用抵消重叠）；`treeWorkers` 6/8/12 无收益；`preReadMeta` 跳过缺失 meta.ini 只能省约 1–3ms，自定义 INI 解析器评估后因 QSettings 转义/数组/`@Variant` 复杂度过高未采用。
+- zip 重打（08:03:32，142.1 MB，149,029,909 B）：`test_zip29` 全新解压两轮 `bad_lines=0`，`titleAt` 1.96s（首次冷启动）/ **0.54s**（热）。
+- 提交：mo2-mod `45ec4af`；workspace 报告同步。
