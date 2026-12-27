@@ -8,6 +8,10 @@
 
 > 说明：本仓库是单仓库布局，按“Rust 内核 / 上游组件 / 覆盖文件 / 脚本 / 文档”分层组织（见下）。第三方预编译依赖（Qt、Boost、Python、OpenSSL 等，约数十 GB）与打包好的便携 zip 不在仓库内，获取与布局见 [docs/BUILD.md](docs/BUILD.md)；各组件上游来源与改动摘要见 [docs/COMPONENTS.md](docs/COMPONENTS.md)。
 
+## 发行版本
+
+- **首个测试版 `v2.5.2-rs-beta.1`（预发行）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,356 B）。
+
 ## 仓库结构
 
 ```
