@@ -511,3 +511,12 @@
   - 列宽基线不变，`error_lines=0`。缓存文件不包含在交付 zip 中（运行时首次启动生成）。
 - zip 重打（08:41:23，142.1 MB，149,044,651 B）：`test_zip31` 全新解压两轮 `bad_lines=0`，冷启动 4.78s（Defender 扫描新 exe），第二轮热启动 0.60s。
 - 提交：mo2-mod `fa18b42`；workspace 报告同步。
+
+### 阶段 6 更新 29：单遍目录枚举查找 BSA/BA2（2026-12-27 清晨）
+
+- 背景：预读阶段对每个 mod 目录执行两次通配符扫描（`FindFirstFileW("*.bsa")`、`"*.ba2"`），目录项多时两次遍历整个目录索引；改为一次 `FindFirstFileW("*")` 枚举根目录并对文件名做大小写不敏感 `.bsa`/`.ba2` 后缀过滤，再按原逻辑排序。
+- 改动（mo2-mod `d062f13`，`modinforegular.cpp`，+7/-3 行）+ 缓存命中路径保留。
+- A/B 实测（暖缓存，V3test，两轮交替）：`PREREAD` 41.2/30.7ms → **28.6/26.6ms**；`updateFromDisc create` 56–67ms → **51–55ms**；清理后单轮 `updateFromDisc 58ms / OrganizerCore setup 71ms / window show 41ms`；列宽基线不变、`error_lines=0`。
+- 交付缓存卫生：测试生成的 `mod_meta_cache.dat`/`.bak` 已移出 `install\bin` 到 `qtprobe\cache_backup`，不进入 zip；运行时首次启动自动创建。
+- zip 重打（08:45:47，142.1 MB，149,044,965 B）：`test_zip32` 全新解压两轮 `bad_lines=0`，`titleAt` 1.94s（首次冷启动）/ 0.66s（热）。
+- 提交：mo2-mod `d062f13`；workspace 报告同步。
