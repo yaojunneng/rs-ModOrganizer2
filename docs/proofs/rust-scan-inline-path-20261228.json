@@ -18,7 +18,7 @@
   "audit": {},
   "known_risks": [
     "性能举证明为构建根 V3test 3 轮实测（scan 130.0/127.9/127.6 ms，对比同数据改前 213.3 ms；walk 153.5→74.3 ms）；目录前缀内联的第二处改动仅额外 ~3ms，字节级对拍通过。",
-    "仅构建根验证；未部署用户本地便携（mo2core.dll 由 6E78BE84… 更新），未做真实 SKSE 长时运行。"
+    "已部署 mo2core.dll=6E78BE84… 到 E:\\MO2-Rust-Portable（旧 D9F17FB8… 备份于 E:\\Modding\\_archive\\mo2-rust-cleanup-20261227\\mo2core_D9F17FB8_before_inline_path_20261228.dll）；此改动为纯 Rust 数据输出（逐字节对拍通过），未做真实 SKSE 长时运行。"
   ],
   "verdict": "PENDING"
 }
