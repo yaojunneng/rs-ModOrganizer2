@@ -1,0 +1,19 @@
+[package]
+name = "mo2core"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of MO2 2.5.2 directory-refresh hot path (directory tree + loose conflict flags)"
+
+[lib]
+name = "mo2core"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "mo2core_cli"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

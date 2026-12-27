@@ -833,3 +833,16 @@
 - CLI VFS 回归：`MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`。
 - zip 重打（13:18:27，142.5 MB，149,066,356 B；含 `58eb010` 版 `ModOrganizer.exe`、`mo2core.dll` `b01b303`、`installer_fomod_csharp.dll` `6b3d9f0`）：`test_zip59` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.46s。
 - 提交：mo2-mod `58eb010`；workspace 同步本报告。清理：`qtprobe` → `qtprobe_conflict_warm`，日志 → `install_logs_final20`，`test_zip58.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest59`、`dist\_old_staging_v6_131816` 入回收站。
+
+### 阶段 6 更新 59：仓库整理与文档（单仓库合并全部源码）（2026-12-27 下午）
+
+- 背景：之前推送到 GitHub 的仓库只包含工作区跟踪的 39 个文件（README/REBUILD-REPORT/patches/scripts），实际改动的源码分散在工作区（内嵌 git 仓库 `mo2-mod`、`rust-mo2`）与构建根 `E:/Modding/projects/mo2-rust-rebuild`（`usvfs`、`plugin_python`、`installer_fomod_csharp`、`preview_dds`、`installer_wizard`、构建/探针脚本）。
+- 整理内容：
+  - `mo2-mod/`：MO2 2.5.2 organizer 完整源码（609 文件，含全部本项目修改）；原内嵌 `.git` 元数据归档到 `E:/Modding/_archive/mo2-rust-cleanup-20261227/nested_git_repos/`。
+  - `rust-mo2/`：Rust `mo2core` 完整 crate（Cargo.toml/src/tests/Cargo.lock）。
+  - `usvfs/`：`git archive HEAD` 快照（267 跟踪文件）+ `asmjit`/`spdlog`/`udis86` 子模块源码，含本项目批量建树/签名校验修改。
+  - `plugins/`：`plugin_python`、`installer_fomod_csharp`、`preview_dds`（同步补丁版 `DDSPreview.py` + `src/data/DDSPreviewImpl.py`）、`installer_wizard`（同步补丁版 `src/installer.py`）。
+  - `tools/`：构建/打包/探针脚本（`dep_build.ps1`、`build_usvfs2.bat`、`rebuild_zip3.ps1`、`probe_startup.ps1`、`run_vfstest.ps1` 等 12 个，参考布局为 `E:/Modding/projects/mo2-rust-rebuild`）。
+  - `docs/BUILD.md`（依赖、目录布局、构建/打包/测试步骤、踩坑）、`docs/ARCHITECTURE.md`（组件边界、启动时间线、刷新/VFS/插件/UI 关键实现与文件索引）、根 `README.md` 重写（项目总览、结构、优化摘要、环境变量、已知限制、许可致谢）、`LICENSE`（GPLv3，取自 organizer）；`.gitignore` 改为仅忽略构建产物/二进制/本地参考目录，不再忽略 `mo2-mod`、`rust-mo2` 等源码。
+  - 暂存总计约 1400+ 文件 / 10.4MB（全部为源码与文档，无 exe/dll/pdb/zip/日志）。
+- 后续：提交并推送到 `origin/main`（https://github.com/yaojunneng/rs-ModOrganizer2.git）。

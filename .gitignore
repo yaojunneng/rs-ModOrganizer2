@@ -1,17 +1,24 @@
-# large / reference / nested repositories
-mo2-mod/
-rust-mo2/
-modorganizer-2.5.2/
-baseline-cpp/
-bench/
-_scratch/
-rust-anything-*/
+# Build outputs / binaries / caches
 *.zip
 *.log
 *.7z
 *.exe
 *.dll
 *.pdb
+*.obj
+*.o
+*.pyc
+__pycache__/
+target/
+/vsbuild/
 
-# allow scripts and docs
+# Local reference / scratch checkouts (not part of the project sources)
+modorganizer-2.5.2/
+baseline-cpp/
+bench/
+_scratch/
+rust-anything-*/
+
+# scripts and tools are part of the repository
 !scripts/**
+!tools/**
