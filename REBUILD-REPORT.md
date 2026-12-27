@@ -800,3 +800,16 @@
 - 实测（V3test 探针 3 轮）：`refreshEnd → vfsStart` 间隔 **58 / 59 / 55ms**（改前同类日志 70–85ms），即 VFS 预建开始提前约 15–25ms；`vfsStart=769/647/630ms`、`vfsEnd=1351/1238/1218ms`（负载波动，首帧 523/379/375ms），`onDirectoryRefreshed` 正常、`bad=0`。
 - zip 重打（12:59:51，142.5 MB，149,065,337 B；含 `00a166b` 版 `ModOrganizer.exe` 与 `b01b303` 版 `mo2core.dll`）：`test_zip57` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.75s / 热启动 0.44s。
 - 提交：mo2-mod `00a166b`；workspace 同步本报告。清理：`qtprobe` → `qtprobe_vfs0`，日志 → `install_logs_final17`，`test_zip56.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest57` 与 `dist\_old_staging_v6_125939` 入回收站。
+
+### 阶段 6 更新 56：Python 预初始化提前到读 settings 之前 + C# Fomod 插件 CLR 后台预热（plugins 65–78ms → 43–53ms）（2026-12-27 中午）
+
+- 背景：更新 47 之后 `plugins` 主要剩 Python Proxy 等待（Python worker 启动于 splash 显示后 ≈settings 完成 +45ms，`pyReady` 比插件链到达点晚约 9–27ms）和 `installer_fomod_csharp` 加载间隙 28–45ms。后者经原型验证：worker 线程先触发 CLR（23.23ms）后，主线程 `QPluginLoader::instance()` 冷启动 26.46ms → **2.71ms**。
+- 改动：
+  - **Python 预初始化提前（mo2-mod `5526c0b`，`moapplication.cpp`）**：`startEarlyPythonPreinit()` 从 splash 显示后移到启动日志之后、`tt.start(settings)` 之前（此时 QApplication 已创建、`MOBase::details::setPluginDataPath()` 已设置），让 ~75ms 的 Python worker 与 settings 读取、splash 显示并行。实测 `pyStart≈0–1ms`（改前 44–60ms）、`pyReady≈77–91ms`；插件链到达 Python Proxy 时不再等待（`pyProxy=109–136ms`），`plugins` 65–78 → 单此后约 65–66ms。
+  - **CLR 后台预热（`installer_fomod_csharp` `6b3d9f0` + mo2-mod `5526c0b`）**：插件导出 `mo2WarmClr()`（只访问 `BaseScript` 类型触发 CLR，不创建插件 QObject，避免 Qt 线程亲和问题）；organizer 新增 `startEarlyClrWarm()`，在 `startEarlyPythonPreinit()` 之后启动 detached worker：`LoadLibraryExW(plugins/installer_fomod_csharp.dll, LOAD_WITH_ALTERED_SEARCH_PATH)` 后调用 `mo2WarmClr()`；`MO2_NO_CLRWARM` 可关闭。
+  - 顺序说明：在 Python 预初始化尚未提前时单独加 CLR 预热实测**净收益为 0**（fomod C# 间隙 28–45→8–12ms，但主线程提前到 Python Proxy 等待从 9ms 变 27ms，总耗时不变 ~69–73ms）；Python 提前后 CLR 预热才落到关键路径上，两者组合生效。
+- 实测（5 轮 GUI 探针）：`plugins 45 / 44 / 47 / 47 / 53ms`、`pyReady 87 / 80 / 78 / 82 / 77ms`、`fomodCSharp 91 / 88 / 92 / 104 / 97ms`、`pyProxy 110 / 108 / 113 / 124 / 124ms`、`firstPaint 407 / 405 / 406 / 417 / 428ms`，`clr warm: done` 每轮 1 次，`bad_lines=0`。
+- CLI 回归：正常 `MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`；预建复用 `MO2_EXIT=0`、`OPEN_OK`、`plugins 42ms`、`VFS mapping reused, validated 518 dirs and 5 files in 58ms`。
+- zip 重打（13:08:01，142.5 MB，149,065,763 B；含新版 `ModOrganizer.exe`、`installer_fomod_csharp.dll`、`mo2core.dll` `b01b303`）：`test_zip58` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.98s / 热启动 0.58s。
+- 提交：installer_fomod_csharp `6b3d9f0`；mo2-mod `5526c0b`；workspace 报告与 `patches/plugins/installer_fomod_csharp/csharp_interface.cpp` 同步。清理：`qtprobe` → `qtprobe_clr_pyearly`，日志 → `install_logs_final18`，`test_zip57.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest58`、`dist\_old_staging_v6_130749` 入回收站。
+- 风险/未验证：C# Fomod 安装流程未实机测试（仅验证插件加载与 `CSharp::init` 正常、5 轮启动稳定）；CLR 在 worker 线程初始化、主线程后加载插件已 5 轮 + CLI 验证；`MO2_NO_CLRWARM`/`MO2_NO_PYPREINIT` 可分别关闭两项预热。
