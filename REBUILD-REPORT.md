@@ -667,3 +667,15 @@
 - 其他小优化（mo2-mod `b1b3f74`，`mainwindow.cpp`）：`refreshProfiles()/addProfile()` 用 `ui->profileBox` 直接访问替代 `findChild<QComboBox*>("profileBox")` 对象树查找，`refreshProfiles 6 → 5ms`。
 - zip 重打（11:18:35，142.2 MB，149,055,862 B；`ModOrganizer.exe` 11:14:55、`usvfs_x64.dll` 新仅哈希校验）：`test_zip47` 全新解压干净实例两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 6.07s（新 exe Defender 扫描 + 负载）/ 热启动 0.82s（100ms 轮询，负载波动）。
 - 提交：usvfs `a20d0a8`；mo2-mod `b1b3f74`；workspace 报告与 `patches/usvfs/src/usvfs_dll/usvfs.cpp` 同步。清理：`ziptest47` 与旧 staging 入回收站，`test_zip46.ps1` 归档，日志归档。
+
+### 阶段 6 更新 45：WIC 提前解码 splash（纯 OS API，settings 61–66ms → 47–48ms）（2026-12-27 上午）
+
+- 背景：更新 39 之后 splash 已在 `setup()` 读设置后立即显示，但 `settings` 阶段仍有 61–66ms，其中约 16–22ms 是 `setup()` join 后台线程的 Qt `QImage` 解码（`QImage` 在 `QApplication` 之后首次调用有 ~16ms 一次性字体/插件预热开销，本身 PNG 解码仅 ~10ms）。更新 41 曾用 worker 线程在 `QApplication` 前直接调 `QImage` 提前解码，虽有效但被证实与 Qt 初始化存在竞态（间歇 `0xC0000005`/`0xC0000374`）已于更新 42 回退。
+- 改动（mo2-mod `5c45e2e`，`moapplication.h/.cpp`、`main.cpp`、`src/CMakeLists.txt`）：
+  - 新增纯 COM/WIC 的提前解码路径 `startEarlySplashDecode()`：worker 线程只用 `CoCreateInstance(CLSID_WICImagingFactory)` 解码 `<appdir>/splash.png`，输出 `GUID_WICPixelFormat32bppBGRA` 直通字节缓冲，**不调用任何 Qt API**。
+  - `main.cpp` 在构造 `MOApplication` 之前调用 `startEarlySplashDecode()`，解码与 `QApplication` 初始化并行；`MOApplication` 构造函数接管线程（`m_SplashWarm = std::move(early.thread)`），`setup()` join 后用 `QImage(w,h,QImage::Format_ARGB32)` + 逐行 `memcpy` 包装为 QImage（Qt 侧仅内存拷贝）。
+  - 健壮性：`GetFileAttributesW` 检查 `<appdir>/splash.png` 缺失/为目录时不起线程、走原资源回退；非便携 dataPath 路径不匹配时清理缓冲走旧路径；`src/CMakeLists.txt` 链接 `windowscodecs Ole32`。
+- 探针验证：WIC 解码 8.4–9.8ms（Qt 首次 18.4–22ms）；两种路径输出像素逐字节一致（`diffBytes=0`，`same=1`）；WIC 线程与 `QApplication` 并发 5/5 稳定（`total=app=16.1ms`）。
+- 实测（V3test，普通轮次）：`settings 61–66 → 47–48ms`；`splash timing` 日志起点后 62–67 → 47–49ms；`firstPaint` 正常轮 410–412ms（当前负载，plugins 128–135ms；安静时 pre-WIC 为 394ms，绝对值受负载影响）；`bad_lines=0`；CLI 正常/预建 hook 交替 6 轮全部 `MO2_EXIT=0`、`OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`，无崩溃。
+- zip 重打（11:23:28，142.2 MB，149,057,868 B；`ModOrganizer.exe` 11:21:48 WIC 版、`usvfs_x64.dll` 仅哈希校验版）：`test_zip48` 全新解压干净实例（无 splash.png 走资源回退）两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 2.58s / 热启动 0.57s（100ms 轮询，系统负载波动）。
+- 提交：mo2-mod `5c45e2e`；usvfs 保持 `a20d0a8`；workspace 报告同步。清理：本轮日志归档 `install_logs_final6`、`wicbench*` 探针归档 `qtprobe_wicbench`、`vfs_lookup_result.txt(.old)` 归档、`dist\old_MO2-*.zip` 与 `test_zip47.ps1` 归档；`dist\_old_staging_v6_112317` 与 `ziptest48` 入回收站；`qtprobe`、`install\bin\logs`、`dist` 恢复整洁。
