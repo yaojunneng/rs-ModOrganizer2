@@ -8,8 +8,8 @@
 - 阶段 1 数据层练兵 ✅：M-01 `meta.ini` 键值提取 471 文件 0 差异；M-02/M-03 评估暂缓
 - 阶段 2 VFS 主攻 ✅：M-06 单份节点名（`OffsetPtrT`）+ M-06b `linkTarget` 池化（`B2C877B0…`，585→522ms ~10%）；3/3 dirprobe + CLI VFS + 门禁 14/14；用户更新 PGLite 后多次 SKSE 无崩，稳定性收口确认（旧崩溃归因见 `HANDOFF.md` 第 6 节第 2 条）
 - 阶段 3 归档与启动层 ✅：M-08a 命令行拆分 0 差异；M-07 BSA / M-08b 复核暂缓
-- 阶段 4 性能攻坚 🔄：M-06c 快速 ASCII 比较器 + 透明 `lower_bound`/`emplace_hint`（`59C48015…`，累计 585→512ms ~12.5%）；`emplace` 206→190ms、`createNode` ~170ms、`createPtr` ~46ms。NodePoolAllocator 池化 map 节点在 SHM 初始化崩溃，已回退
-- 当前门禁 14/14 PASS + 3/3 dirprobe；`59C48015…` 已部署本地便携供 L4 实测；已本地提交 `c0f57d4`，未 push、未发布
+- 阶段 4 性能攻坚 ✅（L4 收口）：M-06b `linkTarget` 池化 + M-06c 快速 ASCII 比较器 + 透明 `lower_bound`/`emplace_hint`（`59C48015…`，累计 585→512ms ~12.5%）；`emplace` 206→190ms、`createNode` ~170ms、`createPtr` ~46ms。NodePoolAllocator / cached_node_allocator 池化 map 节点均回退
+- 当前门禁 14/14 PASS + 3/3 dirprobe；`59C48015…` 已部署本地便携，**用户 L4 实测 SKSE 无崩溃**（04:29 SKSE 日志更新、无新 DumpDiver 报告）；收口证明 `docs/proofs/vfs-perf-l4-20261228.json`（`PROOF_READY risk=L4 gates=7`）；已本地提交 `c0f57d4`→`d1f1891`→`7938d03`→`fc78016`，未 push、未发布
 
 ## 1. 目标与边界
 

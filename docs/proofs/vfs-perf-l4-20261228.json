@@ -1,0 +1,91 @@
+{
+  "change_id": "vfs-perf-l4-20261228",
+  "date": "2026-12-28",
+  "risk_level": "L4",
+  "scope": "VFS 映射性能攻坚收口（c0f57d4 + d1f1891 + fc78016）：linkTarget 池化 + 快速 ASCII CILess + 透明 lower_bound/emplace_hint；映射 585→512ms（~12.5%）。已部署 E:/MO2-Rust-Portable/usvfs_x64.dll=59C48015...，用户实测 SKSE 多次启动无崩溃，无新 DumpDiver 报告。",
+  "files": [
+    "components/usvfs/src/shared/directory_tree.h",
+    "components/usvfs/src/shared/tree_container.h",
+    "components/usvfs/src/usvfs_dll/redirectiontree.h",
+    "components/usvfs/src/usvfs_dll/usvfs.cpp",
+    "scripts/test/run_skse_smoke.ps1",
+    "scripts/README.md"
+  ],
+  "contract": {
+    "semantics": "CILess 对纯 ASCII 字节按 (c>='A'&&c<='Z')?c+32:c 比较，任一字节 >=0x80 时回退 _strnicmp 并保留长度 tie-break，与原排序严格一致；addChildNode 覆盖语义（overwrite=true 替换 data/flags，false 返回空）与异常回滚（erase 插入点）不变。",
+    "abi": [
+      "仅比较器与插入算法，无共享内存布局变更；is_transparent 为编译期 typedef"
+    ],
+    "rollback": "switch_local_portable.ps1 -Variant old-usvfs / beta2；或 git 回滚 c0f57d4..d1f1891；旧 92BB36AA... 与 3BDA735C... 均已备份"
+  },
+  "gates": {
+    "cargo_test": {
+      "cmd": "cargo test --release",
+      "exit_code": 0,
+      "evidence": "4 passed; 0 failed"
+    },
+    "diff_baseline": {
+      "cmd": "run_diff.ps1",
+      "exit_code": 0,
+      "evidence": "DIFF_PASS"
+    },
+    "compare": {
+      "cmd": "run_meta_diff.ps1 + run_env_diff.ps1",
+      "exit_code": 0,
+      "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"
+    },
+    "release_gate": {
+      "cmd": "release_gate.ps1",
+      "exit_code": 0,
+      "evidence": "GATE_AUTO_PASS 14/14",
+      "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_041253.txt"
+    },
+    "dirprobe_3x": {
+      "cmd": "3x run_dirprobe.ps1",
+      "exit_code": 0,
+      "evidence": "3/3 DIRPROBE_PASS_EXIT=0 (最终 DLL 59C48015…)"
+    },
+    "vfs_cli": {
+      "cmd": "3x run_vfstest.ps1 (MO2_VFS_PROFILE=1)",
+      "exit_code": 0,
+      "evidence": "OPEN_OK, MO2_EXIT=0；VFS mappings updated 512/513/532ms；addChild 413.7–476.6ms"
+    },
+    "skse_ab_5x": {
+      "cmd": "user L4 SKSE launches on E:/MO2-Rust-Portable (usvfs 59C48015...)",
+      "exit_code": 0,
+      "evidence": "用户回报 L4 通过（无崩溃）；现场佐证：SKSE 日志 skee64.log/ColonyCamera.log 于 2026-12-28 04:29:28 更新（晚于 04:13 部署），DumpDiver 最新 Crash.txt 仍为 02:32:17 旧报告，部署后无新增转储"
+    }
+  },
+  "audit": {
+    "member_access_coverage": {
+      "pass": true,
+      "evidence": "grep m_Name src 仅 11 处，grep m_Nodes.emplace|insert src 仅 3 处（directory_tree.h:600 set、tree_container.h:279 addChildNode、tree_container.h:399 addNode），三处均绑定 m_NameRef；本轮仅改 addChildNode 的 emplace_hint 分支"
+    },
+    "encapsulation_bypass": {
+      "pass": true,
+      "evidence": "lower_bound/emplace_hint 均为 NodeMapT 公开接口；无绕过 set() 的直接 emplace 新增"
+    },
+    "cross_process_safety": {
+      "pass": true,
+      "evidence": "grep OffsetPtrT directory_tree.h 命中 m_NameRef=OffsetPtrT<const StringT>；grep 'std::string_view m_|const char *m_' 无命中；CILess 内局部裸指针仅用于比较，不进入共享内存"
+    },
+    "lifetime": {
+      "pass": true,
+      "evidence": "newNode->m_NameRef=&res->first 指向 map key，mimap 节点型容器插入/删除不移动其它节点；异常路径 erase(res) 后 key 与 m_NameRef 一并销毁，无悬空"
+    },
+    "recursion_edge_cases": {
+      "pass": true,
+      "evidence": "lower_bound 越界返回 end() 时直接走 emplace_hint(end(), ...)；hint 相等判断 !less(name, hint->first) 与严格弱序一致；空 name/空 map 均合法"
+    },
+    "probe_blind_spots": {
+      "pass": true,
+      "evidence": "dirprobe 主要验证目录枚举 map key，不覆盖 CILess 与 _strnicmp 在中文 locale 下的一致性；本轮实测 nonAscii=7/199427，ASCII 路径占 99.996%，非 ASCII 回退路径由原 _strnicmp 保证；真实 SKSE 长时运行属 L4 手工项"
+    }
+  },
+  "known_risks": [
+    "累计收益 585→512ms（~12.5%）；createNode 仍占 ~170ms（每节点 TreeT + 空 m_Nodes 头节点两次 SHM 分配），NodePoolAllocator 与 cached_node_allocator 两条池化路径均已回退，后续优化需单独设计与 L4 验证。",
+    "MO2_VFS_PROFILE 诊断开关默认关闭（仅环境变量开启）。",
+    "L4 为用户实测回报 + SKSE 日志/转储时间戳佐证，未附自动 run_skse_smoke.ps1 -Rounds 5 完整输出文本。"
+  ],
+  "verdict": "PENDING"
+}
