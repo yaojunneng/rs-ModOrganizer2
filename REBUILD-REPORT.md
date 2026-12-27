@@ -740,3 +740,15 @@
 - zip 重打（12:34:20，142.5 MB，149,063,855 B；含 arena 版 `mo2core.dll` 344,064 B）：`test_zip53` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.73s / 热启动 0.65s。
 - 提交：rust-mo2 `a8e60f7`；workspace 同步本报告。清理：`qtprobe` 报告/trace/脚本归档 `qtprobe_rust_arena`；日志归档 `install_logs_final11`；`test_zip52.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest53`、`dist\_old_staging_v6_123409`、`rust-mo2/target` 入回收站；临时 `oldrust2` worktree 移除。
 - 下一步候选（按剩余耗时）：Rust walk ~70–80ms（每文件两条路径 `String` 分配）、C++ `lines` ~80ms 与 `finishRustTree` ~21ms、`steal+bsa` ~74ms（239 个 BSA / 13GB、0 个 BA2，如迁 Rust 解析需实现 BSA 目录读取并严格匹配 bsatk 语义，风险较高）、Rust serialize ~12ms。
+
+### 阶段 6 更新 50：Rust mo2core binary export 按分片并行序列化（serialize 12.5–13.2 → 5.8/5.9/7.6ms）（2026-12-27 中午）
+
+- 背景：更新 49 后 Rust 内部 trace 显示 `serialize 12.5–13.2ms`（单线程遍历 8 个分片拷贝 ~15MB 显示路径、写 185k 条 table 与 alt pool）；各分片 `FileShard` 彼此独立，天然可并行。
+- 改动（rust-mo2 `e260023`，`src/scan.rs` +50/-8）：`run_scan_binary` 先统计每个分片的 `(file_count, alt_pool_count, blob_bytes)`，按分片顺序把输出缓冲的 table / pool / blob 三个区域切成互不重叠的区间；`std::thread::scope` 每分片一个线程通过单一 raw base pointer 直接写入各自区间（offsets 仍相对全局 table/pool/blob 起点计算，分片顺序与原串行循环一致，因此输出逐字节不变）。单分片或文件数 ≤8192 时保持串行路径。
+- 正确性：
+  - `cargo test --release` 4/4。
+  - 用 Python ctypes 直接调用 `mo2core_scan_manifest_binary` 对 518-origin 测试 manifest 导出 binary（13,815,160 B），改前/改后 SHA256 完全一致：`B40AA6EB89899670A56BD591E4898174925AF788D8F91BCDCDA64748FAB8F400`。
+  - 文本报告正文哈希不变（`0E4018D7…3505`）；应用内 V3test 探针 `185408 files ... 0 bad lines`、binary 输出 14,934,682 B 不变；CLI VFS `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。
+- 实测（应用内 `MO2CORE_TRACE_FILE` 3 轮）：**serialize 5.8 / 5.9 / 7.6 ms**（改前 12.5–13.2ms，省约 6–7ms）；drop 11.3 / 10.8 / 12.9ms；binary export total 181.7 / 126.9 / 148.3ms（第 1 轮出现 build_tree 164.6ms 的负载毛刺，其余 walk 68–75ms、merge 34–43ms）；探针 `scan 182.4 / 127.7 / 149.1ms`、`DirectoryRefresher::refresh()` 422 / 339 / 366ms（负载波动大，仅记录）。
+- zip 重打（12:37:34，142.5 MB，149,065,861 B；含并行序列化版 `mo2core.dll` 351,232 B）：`test_zip54` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.72s / 热启动 0.54s。
+- 提交：rust-mo2 `e260023`；workspace 同步本报告。清理：`qtprobe` 归 archive `qtprobe_rust_parserialize`（含 binary 对照 base/new、报告、trace）；日志归档 `install_logs_final12`；`test_zip53.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest54`、`dist\_old_staging_v6_123723`、`rust-mo2/target` 入回收站。
