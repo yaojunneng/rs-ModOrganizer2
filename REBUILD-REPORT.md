@@ -624,3 +624,13 @@
 - 清理后同步：E 盘根旧 test_zip41 移入归档；测试生成的 `_old_staging_v6_103841` 与 `ziptest42` 移入回收站，保持构建区整洁。
 - zip 重打（10:38:52，142.1 MB，149,053,279 B；`ModOrganizer.exe` 10:37:37）：`test_zip42` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 1.77s / 热启动 0.48s（100ms 轮询）。
 - 提交：mo2-mod `da28586`；workspace 报告同步。
+### 阶段 6 更新 41：main() 预先解码 splash + 无 splash 实例崩溃修复（2026-12-27 上午）
+
+- 背景：早期 splash 在 setup() 显示前要 join 后台 QImage 解码，实测 settings 66ms 中约 20ms 是等待（splash 自身 pixmap 3 + show 9 + activate 34 ≈ 46ms）。在 MOApplication 构造函数里起线程仍晚于 QApplication 初始化的大部分时间。
+- 改动（mo2-mod `eed3230` + `3e4f02c`）：
+  - main.cpp 在构造 MOApplication/QApplication 之前调用 startEarlySplashDecode()（moapplication.h/.cpp 新增全局函数），用 GetModuleFileNameW 得到 exe 目录并归一化为正斜杠路径，后台线程解码 <appdir>/splash.png，与 QApplication 初始化并行；MOApplication 构造函数接管该线程（std::move 到 m_SplashWarm），setup() 中 join 后把解码结果移入 m_SplashPreloadImage；无 main() 预启动时保留旧构造函数内启动的后备路径。
+  - **修复崩溃**：解压到干净实例（无 splash.png，走 plugin/default 资源回退）时进程 0xC0000005 且无日志。根因：startEarlySplashDecode() 对不存在的路径在 QApplication 之前启动 QImage(path)，其失败路径与 Qt 应用初始化竞态（CRT 调试标记改变调度后不复现）。修复：用 Win32 GetFileAttributesW 先检查 <appdir>/splash.png 存在且非目录，不存在就不启动解码线程，走原 getSplashPath 资源回退。
+- 实测（V3test 普通轮次）：settings 66 → 45–47ms；splash timing 在日志起点后 **46–48ms**（原 67ms）；firstPaint 418 → 382–394ms；bad_lines=0、列宽基线不变；splash timing 仍为 pixmap 3–4ms（用预解码图），MOSplash 透明/置顶/居中行为未变。
+- 附带试验（均已回退）：①plugin_python site_import=0：tryInit 65→62ms（~3ms），但可能影响第三方插件对 site/site-packages 的依赖，回退；已重建 runner.dll（10:41:54）并保持 plugin_python 源码与仓库一致（仅预存的 plugin_python_en.ts 改动）。②字体预热从 setup 移到 MOApplication 构造函数：启动相对时间不变（ctor→log 起点仅 ~2ms），无收益，回退。③VFS 校验签名细分：prep 0ms / enum 91ms（含哈希）/ sig 0ms，复用校验总耗时 = 签名枚举本身（ops/req 0ms），哈希合并开销很小，无额外 28ms 开销。
+- 修复验证：无 splash 的干净实例（ziptest43 换新 exe、zip44 全新解压）两轮均正常启动；test_zip44（10:58:01，142.1 MB，149,054,081 B；ModOrganizer.exe 10:56:53）X_EXIT=0、bad_lines=0，冷启动 1.82s / 热启动 0.54s（100ms 轮询）。
+- 提交：mo2-mod eed3230（提前解码）、3e4f02c（缺失 splash 竞态修复）；workspace 报告同步。清理：测试生成的 ziptest43/44 与 dist\_old_staging_* 移入回收站，test_zip42/43.ps1 与临时 qtprobe 探针/日志归档。
