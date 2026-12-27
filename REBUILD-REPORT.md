@@ -488,3 +488,11 @@
 - 其他试验（均已回退/仅诊断）：pre-read 工作线程从设置值 10 提到硬件线程 12（`pre 38–46ms` 无收益，QSettings/IO 已饱和）；跳过无 meta.ini 的 119 个 mod 的 QSettings（`pre 38–44ms` 无收益，额外 stat 抵消）；把树预取提前到 meta 预读前并行启动（create 65–80ms 无收益）；自定义 INI 解析器因 `@Variant` 颜色占 469/659 文件且转义/数组复杂未做。
 - zip 重打（08:14:23，142.1 MB，149,029,667 B）：`test_zip30` 全新解压两轮 `bad_lines=0`，冷启动 1.99s，直接复测热启动三轮 **0.57 / 0.58 / 0.60s**（脚本内第二轮 0.66s 属负载波动）。
 - 提交：mo2-mod `2db0072`；workspace 报告同步。
+
+### 阶段 6 更新 27：meta.ini 快速解析试验（无收益，已回退；无代码改动）（2026-12-27 清晨）
+
+- 动机：meta 预读 38–42ms 中 QSettings 占约 25–30ms，尝试用自写 INI 读取器替代 QSettings：实现 `metaReadLine`/`metaUnescapeKey`/`metaUnescapeValue`（按 Qt 6.7.1 `qsettings.cpp` 的转义、引号、`\xHH`、八进制、`@Variant` 规则）在 `preReadMeta` 中解析 `[General]`/`[installedFiles]`/`[Plugins]`，对列表值、嵌套插件组、未知 `@` 值回退 QSettings。
+- 校验（临时 `MO2_VERIFY_META_FAST`）：V3test 全部 697 个 meta.ini 走快速路径，其中 641 个与 QSettings 结果逐字段完全一致；其余 56 个仅 `nexusLastModified` 字段不一致，原因是该键缺失时两边分别调用 `QDateTime::currentDateTimeUtc()`（毫秒级当前时间不同），带该键的 641 个文件均一致；说明解析器语义正确。
+- **但性能无收益**：临时细分 `CREATEPARTS` 显示 fast parser 下 `pre 33–35ms`（原 QSettings 38–42ms），`updateFromDisc create 59–75ms`（原 62–68ms），净节省在噪声内；原因：预读耗时主要是 **打开并读取 697 个 meta.ini 文件**（Defender 实时扫描/文件打开约 25ms wall，10 线程也无法再并行），而不是 QSettings CPU 解析；此前“完全不读 meta 文件”对照 `pre=9ms` 也印证这一点。
+- 结论：快速解析器已全部回退（恢复 mo2-mod `2db0072` 源码），临时日志/校验代码清除；构建后 `updateFromDisc create 59ms`、`OrganizerCore setup 79ms`、列宽基线一致、`error_lines=0`。若后续继续压缩这 25ms，只能做跨进程缓存（按 meta.ini mtime/size 持久化快照）或延迟加载元数据，收益约 20ms 但会引入缓存失效与额外文件，本轮未采用。
+- 便携 zip 保持 08:14:23 `test_zip30` 版（142.1 MB，149,029,667 B）。
