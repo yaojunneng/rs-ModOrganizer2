@@ -285,7 +285,7 @@ public:
   DirectoryTree(
     std::string_view name, TreeFlags flags, const NodePtrT &parent,
     NodeDataT data, const VoidAllocatorT &allocator) :
-      m_Parent(parent), m_Name(name),
+      m_Parent(parent), m_Name(name.begin(), name.end(), allocator),
       m_Data(std::move(data)), m_Nodes(allocator), m_Flags(flags)
   {
   }
@@ -312,10 +312,10 @@ public:
       if (m_Name.size() == 0) {
         return fs::path();
       } else {
-        return fs::path(std::string(m_Name)) / "\\";
+        return fs::path(m_Name.c_str()) / "\\";
       }
     } else {
-      return m_Parent.lock()->path() / std::string(m_Name);
+      return m_Parent.lock()->path() / m_Name.c_str();
     }
   }
 
@@ -332,7 +332,7 @@ public:
    */
   std::string name() const
   {
-    return std::string(m_Name);
+    return m_Name.c_str();
   }
 
   /**
@@ -573,15 +573,15 @@ public:
   void removeFromTree()
   {
     if (auto par = parent()) {
-      spdlog::get("usvfs")->info("remove from tree {}", std::string(m_Name));
-      auto self = par->m_Nodes.find(m_Name);
+      spdlog::get("usvfs")->info("remove from tree {}", m_Name.c_str());
+      auto self = par->m_Nodes.find(m_Name.c_str());
       if (self != par->m_Nodes.end()) {
         par->erase(self);
       }
       else {
         //trying to remove a node that does not exist, most likely because it was already removed in a lower level call.
         //this is known to happen when MoveFile has the MOVEFILE_COPY_ALLOWED flag and moving a mapped file.
-        spdlog::get("usvfs")->warn("Failed to remove inexisting node from tree: {}", std::string(m_Name));
+        spdlog::get("usvfs")->warn("Failed to remove inexisting node from tree: {}", m_Name.c_str());
       }
     }
   }
@@ -592,12 +592,6 @@ PRIVATE:
     auto res = m_Nodes.emplace(std::move(key), value);
     if (!res.second) {
       res.first->second = value;
-    }
-    // the map key is the only stored copy of the node name; the node's name
-    // view points into that key (stable in shared memory, also across reassign
-    // because copyTree rebuilds the map)
-    if (value) {
-      value->m_Name = std::string_view(res.first->first.c_str(), res.first->first.size());
     }
   }
 
@@ -703,7 +697,10 @@ PRIVATE:
   WeakPtrT m_Parent;
   WeakPtrT m_Self;
 
-  std::string_view m_Name;
+  // Must stay a shared-memory StringT (not std::string_view): the tree is
+  // mapped at different base addresses in every injected process, so raw
+  // pointers (including string_view into map keys) are invalid across processes.
+  StringT m_Name;
   NodeDataT m_Data;
 
   NodeMapT m_Nodes;

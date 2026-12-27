@@ -10,7 +10,8 @@
 
 ## 发行版本
 
-- **首个测试版 `v2.5.2-rs-beta.1`（预发行）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,356 B）。
+- **修复版测试包 `v2.5.2-rs-beta.2`（预发行，推荐）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.2) · [发行说明](docs/releases/v2.5.2-rs-beta.2.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B）；修复 USVFS 共享内存节点名跨进程失效导致的游戏内启动崩溃。
+- **`v2.5.2-rs-beta.1`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 已知问题：游戏内 SKSE/SkyrimSE 枚举目录会崩溃，请勿使用，改用 beta.2。
 
 ## 仓库结构
 

@@ -277,7 +277,6 @@ public:
         typename TreeT::NodePtrT newNode = createSubPtr(node);
         newNode->m_Self = typename TreeT::WeakPtrT(newNode);
         newNode->m_Parent = parent;
-        newNode->m_Name = std::string_view(res.first->first.c_str(), res.first->first.size());
         res.first->second = newNode;
         return newNode;
       } catch (...) {
@@ -385,7 +384,6 @@ private:
         subNode = base->m_Nodes.emplace(StringT(path.current(), allocator), newNode).first;
         subNode->second->m_Self = TreeT::WeakPtrT(subNode->second);
         subNode->second->m_Parent = base->m_Self;
-        subNode->second->m_Name = std::string_view(subNode->first.c_str(), subNode->first.size());
       }
 
       path.next();
@@ -408,9 +406,9 @@ private:
     VoidAllocatorT allocator = VoidAllocatorT(m_SHM->get_segment_manager());
     destination->m_Flags = reference->m_Flags;
     dataAssign(destination->m_Data, reference->m_Data);
+    destination->m_Name.assign(reference->m_Name.c_str());
 
     for (const auto &kv : reference->m_Nodes) {
-      TreeT *source = reinterpret_cast<TreeT*>(kv.second.get().get());
       TreeT *newNode = createSubNode(allocator, "", true, createEmpty());
       typename TreeT::NodePtrT newNodePtr = createSubPtr(newNode);
 
@@ -418,9 +416,9 @@ private:
       // how would we assign parent pointers?
       newNode->m_Self = newNodePtr;
 
+      TreeT *source = reinterpret_cast<TreeT*>(kv.second.get().get());
       copyTree(newNode, source);
-      StringT key(source->m_Name.begin(), source->m_Name.end(), allocator);
-      destination->set(std::move(key), newNodePtr);
+      destination->set(newNode->m_Name, newNodePtr);
       newNode->m_Parent = destination->m_Self;
     }
   }

@@ -879,3 +879,13 @@
 - 资产：`MO2-2.5.2-Rust-Portable.zip`，149,066,356 B（asset id 950573158）；上传后 GitHub 计算的 digest `sha256:370a079b779bea3e5910b506107c3e8533538e98a98efbc647c0fb9968169bc8` 与本地一致；下载链接 HEAD 返回 200，Content-Length 一致。
 - 发布方式：本机无 `gh` CLI，使用已缓存的 GitHub HTTPS 凭据调用 REST API（`POST /releases` + `POST uploads.github.com/.../assets`）创建 release 并上传；API 校验 `draft=False`、`prerelease=True`、资产 `state=uploaded`。
 - 说明：资产为更新 58/59 验证过的便携包（`ModOrganizer.exe` `58eb010`、`mo2core.dll` `b01b303`、`installer_fomod_csharp.dll` `6b3d9f0`、`usvfs_x64.dll` `a20d0a8`），与当前 main 源码仅差注释/目录布局/文档，无行为差异；未重新打包。
+
+### 阶段 6 更新 63：修复游戏内 SKSE/SkyrimSE 启动崩溃（USVFS 共享内存节点名跨进程指针）（2026-12-27 下午）
+
+- 现象：本地 `E:\MO2-Rust-Portable` 更新到 beta.1 后运行 SKSE，游戏未能启动。新日志显示 SKSE loader 正常拉起 SkyrimSE 且 USVFS 注入成功，但 `skse64.log` 为 0 字节（初初始化阶段崩溃），`d3dx9_42.log` 停在 `hook triggered, loading skse plugins`；`crashDumps` 生成 3 个 minidump（13:56:29/13:56:44/13:57:09，对应 PID 7312/5808/6592）。
+- 定位：解析 minidump 得异常 `0xC0000005`（主线程读取地址 `0x174805e5371`），异常地址 `usvfs_x64.dll+0x13A620`（`memcpy+0x50`）；dbghelp 符号化调用栈：`DirectoryTree::findLocal`（`directory_tree.h:686` → `iter->second->name()` 构造 `std::string`）← `findNode`/`find` ← `gatherVirtualEntries`（`ntdll.cpp:627`）← `hook_NtQueryDirectoryFileEx`（`ntdll.cpp:951`）。
+- 根因：提交 `4da511a` 为省一次共享内存字符串分配把 `DirectoryTree::m_Name` 改成 `std::string_view` 指向父节点 map key；该原始指针只在写入它的 MO2 进程地址空间有效。USVFS 目录树映射在各注入进程中的基址不同，游戏进程枚举虚拟目录时解引用失效指针即崩。
+- 修复：`components/usvfs/src/shared/directory_tree.h` 与 `tree_container.h` 将 `m_Name` 恢复为共享内存 `StringT`（跨进程安全，恢复构造拷贝 / `copyTree` / `set` 原逻辑），保留其它 VFS 优化；补充注释禁止再改为 `std::string_view` 等原始指针。
+- 验证：重建 `usvfs_x64.dll`（`build_usvfs2.bat`，SHA256 `3BDA735CDF8EADDA575CAE676D1B459B6A6617A63E8FFE0DFA13B85F5CDBEB60`）；新增跨进程目录枚举探针 `dirprobe.exe`（通过 `-p V3test run` 注入）：`Data\scripts\*.pex` 枚举 1451 个文件、直连 `NtQueryDirectoryFileEx` 正常返回，`OPEN_OK` 字节一致；`run_vfstest.ps1` 通过，预建 578 ms、复用校验 59 ms。VFS 映射（CLI）约 642 ms（比原 545–580 ms 增加约 60ms，为跨进程安全拷贝节点名的代价）。
+- 便携包与本地：重打包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B，SHA256 `936F87E3749600FDCF442453923C98EECBDF097042595BB89C3CF721AA8E51F4`）；全新解压两轮启动 alive=True、`bad_lines=0`（冷 1.85 s / 热 0.53 s）；本地 `E:\MO2-Rust-Portable` 已仅替换 `usvfs_x64.dll`（坏 DLL 归档到 `E:\Modding\_archive\MO2-Rust-Portable-beta1-broken-usvfs-20261227`），配置与数据未动。
+- 发行：将 beta.1 标注为已废弃并发布修复版 `v2.5.2-rs-beta.2`（tag 与资产见 GitHub Release）。
