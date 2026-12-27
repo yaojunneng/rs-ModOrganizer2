@@ -54,6 +54,65 @@ void adjustForVirtualized(const IPluginGame* game, spawn::SpawnParameters& sp,
   }
 }
 
+namespace {
+
+bool backgroundOnRunEnabled()
+{
+  if (qEnvironmentVariableIsSet("MO2_NO_BACKGROUND_ON_RUN")) {
+    return false;
+  }
+  const QString v = qEnvironmentVariable("MO2_BACKGROUND_ON_RUN");
+  if (!v.isEmpty()) {
+    return v != "0";
+  }
+  return true;
+}
+
+// Experimental "launcher stays light in the background while the game runs":
+// lower our process priority and trim our working set while waiting for the
+// launched program. Note: do NOT minimize the main window here; minimizing it
+// at launch time reliably made the game crash during loading (exit-time pure
+// virtual call), while trim+priority alone is safe.
+class BackgroundLauncherGuard
+{
+public:
+  BackgroundLauncherGuard() = default;
+
+  void enter()
+  {
+    if (m_entered || !backgroundOnRunEnabled()) {
+      return;
+    }
+    m_entered = true;
+    m_prevPriority = ::GetPriorityClass(::GetCurrentProcess());
+    if (m_prevPriority != 0) {
+      ::SetPriorityClass(::GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+      m_priorityChanged = true;
+    }
+    ::SetProcessWorkingSetSize(::GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+    log::debug("background run mode: priority 0x{:x} -> below normal, working set trimmed",
+               static_cast<unsigned long>(m_prevPriority));
+  }
+
+  ~BackgroundLauncherGuard()
+  {
+    if (m_entered && m_priorityChanged && m_prevPriority != 0) {
+      ::SetPriorityClass(::GetCurrentProcess(), m_prevPriority);
+      log::debug("background run mode: restored priority");
+    }
+  }
+
+  BackgroundLauncherGuard(const BackgroundLauncherGuard&) = delete;
+  BackgroundLauncherGuard& operator=(const BackgroundLauncherGuard&) = delete;
+
+private:
+  DWORD m_prevPriority = 0;
+  bool m_entered = false;
+  bool m_priorityChanged = false;
+};
+
+}  // namespace
+
 std::optional<ProcessRunner::Results> singleWait(HANDLE handle, DWORD pid)
 {
   if (handle == INVALID_HANDLE_VALUE) {
@@ -884,22 +943,28 @@ ProcessRunner::Results ProcessRunner::postRun()
 
   auto r = Error;
 
-  if (mustWait && m_lockReason == UILocker::PreventExit && !lockEnabled) {
-    // this happens when running shortcuts and locking is disabled
-    //
-    // MO must stay alive until all processes are dead or child processes
-    // may not get hooked properly, but the user has disabled locking the ui
-    //
-    // this is a bit of an edge case, but that means the user wants to run
-    // shortcuts without seeing the lock dialog, so allow them to do that
-    //
-    // MO will be running in the background with no visual feedback, but that's
-    // how it is
-    r = waitForProcess(m_handle.get(), &m_exitCode, nullptr);
-  } else {
-    withLock([&](auto& ls) {
-      r = waitForProcess(m_handle.get(), &m_exitCode, &ls);
-    });
+  {
+    BackgroundLauncherGuard backgroundGuard;
+
+    if (mustWait && m_lockReason == UILocker::PreventExit && !lockEnabled) {
+      // this happens when running shortcuts and locking is disabled
+      //
+      // MO must stay alive until all processes are dead or child processes
+      // may not get hooked properly, but the user has disabled locking the ui
+      //
+      // this is a bit of an edge case, but that means the user wants to run
+      // shortcuts without seeing the lock dialog, so allow them to do that
+      //
+      // MO will be running in the background with no visual feedback, but that's
+      // how it is
+      backgroundGuard.enter();
+      r = waitForProcess(m_handle.get(), &m_exitCode, nullptr);
+    } else {
+      withLock([&](auto& ls) {
+        backgroundGuard.enter();
+        r = waitForProcess(m_handle.get(), &m_exitCode, &ls);
+      });
+    }
   }
 
   if (shouldRefresh(r)) {

@@ -103,6 +103,7 @@ C++ 构造 active origins（game Data 优先 + enabled mods 按优先级 + Overw
 - **splash 提前显示**：`MOApplication::setup()` 读完 settings 后即用预解码 WIC 图显示 `MOSplash`（`QLabel` 半透明 topmost 居中，`activateWindow` 保持原样）；`run()` 复用该 splash。
 - **延后诊断/注册**：`registerAsNXMHandler(false)` 延后 200ms；环境/OpenSSL 版本诊断延后 3500ms；`QProgressDialog` 仅在 mapping>2048 构造；WebEngine `defaultProfile()` 延迟到首次真正创建 WebEngine 视图前（`webengineprofileconfig.h`）。
 - **主线程提权**：`MainWindow` 构造开始保存 `GetThreadPriority` 并设为 `THREAD_PRIORITY_ABOVE_NORMAL`，首帧 `paintEvent` 恢复；刷新 worker 在启动期保持低于普通优先级（`mo2core_set_worker_priority(-1)` / usvfs 不抢主线程）。
+- **轻量后台驻留（实验性，默认开启）**：`ProcessRunner::postRun()` 等待进程期间用 `BackgroundLauncherGuard`（`processrunner.cpp`）记录 `GetPriorityClass` 并设为 `BELOW_NORMAL_PRIORITY_CLASS`，调用 `SetProcessWorkingSetSize(-1,-1)` 修剪工作集；等待结束后恢复原优先级。**不要**在这里调用 `showMinimized()`：实测启动游戏后立即最小化主窗口会使游戏在加载阶段崩溃（`exit` 析构期 `NiSourceTexture` 纯虚调用），而只做降优先级+修剪工作集时连续两次启动正常。`MO2_NO_BACKGROUND_ON_RUN=1` / `MO2_BACKGROUND_ON_RUN=0` 可关闭；日志（debug 级）输出 `background run mode:`。
 
 ## 7. 关键文件索引
 

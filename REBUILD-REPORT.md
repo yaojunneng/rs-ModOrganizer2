@@ -906,3 +906,14 @@
 - 实测：加入后台驻留功能后，V3 SKSE 启动在加载阶段（约 20–25 s）自动崩回桌面，连续两次 Dump Diver 捕获同一签名：`0x40000015` pure virtual call 于 `NiSourceTexture::__vecDtor+0x3c`，崩溃线程（主线程）栈为 `exit → execute_onexit_table → SkyrimSE+0xe56bfa → NiSourceTexture::__vecDtor`，无 `usvfs_x64.dll`；`PGLite.log` 同刻报 18 条 `textures\mn_footprints\*.dds` 处理失败，但正常启动时也有同样 18 条，不是区别因素。
 - A/B 隔离：保持同一 `usvfs_x64.dll`（修复版）、同一 `ModOrganizer.ini` 与 V3 数据，将本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 换回无后台功能的 `v2.5.2-rs-beta.2` 版本（SHA256 `7BE71B2087A32037...`）后，SKSE 正常加载到主菜单（PGLite ready、`The main menu was held for 650 ms`），不再崩溃。
 - 处理：按用户“做不了就算了”的要求整体回退该实验功能；`components/organizer/src/processrunner.cpp` 恢复到 `f5642ad` 状态（移除 `BackgroundLauncherGuard`），README / ARCHITECTURE 移除 `MO2_NO_BACKGROUND_ON_RUN` 与后台驻留说明；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 保持 beta.2 无后台版本（稳定，可正常进游戏）。具体是“最小化窗口/降优先级/修剪工作集”哪一项触发启动崩未继续深究。
+
+### 阶段 6 更新 66：重新定位并启用“轻量后台驻留”（trim+priority，不最小化窗口）（2026-12-27 下午）
+
+- 复盘：更新 65 的回退中“第一次成功/第二、三次崩溃”存在混淆变量（第几次启动）。补充 A/B 测试：
+  - beta.2 无后台功能 exe：同一 MO2 会话连续两次启动 SKSE 均正常；
+  - 测试变体 B（仅降优先级，无最小化、无工作集修剪）：正常加载；
+  - 测试变体 A（工作集修剪 + 降优先级，无最小化）：同一 MO2 会话连续两次启动均正常，任务管理器内存仍降到约 30 MB 级；
+  - 原始三动作版本（含 `showMinimized()`）：第 2/3 次启动在加载阶段自动崩回桌面（Dump Diver `0x40000015` pure virtual call at `NiSourceTexture::__vecDtor`，`exit`/`execute_onexit_table` 路径，无 usvfs）。
+- 结论：触发因素是启动游戏后立即 `showMinimized()` 最小化 MO2 主窗口（很可能改变了前台/窗口/交换链时序或与 UILocker 叠加）；工作集修剪与降优先级安全。
+- 最终实现：`components/organizer/src/processrunner.cpp` 的 `BackgroundLauncherGuard` 只保留 `SetPriorityClass(BELOW_NORMAL_PRIORITY_CLASS)` + `SetProcessWorkingSetSize(-1,-1)` 与退出/等待结束后恢复优先级，不最小化窗口（游戏窗口本身会盖住 MO2，不占前台）；`MO2_NO_BACKGROUND_ON_RUN=1` / `MO2_BACKGROUND_ON_RUN=0` 可关闭；测试用 `MO2_BG_TRIM/MO2_BG_PRIORITY` 环境开关已清除。README、`docs/ARCHITECTURE.md` 已更新。
+- 验证/产物：`dep_build.ps1 -Dep modorganizer` `DEP_OK`；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 更新为最终构建（5,191,168 B，SHA256 `34507527C67AA6083D6D99955C15FDFBFCE426DD98BE04C26C53796A09EAC1F9`）。GitHub 的 `v2.5.2-rs-beta.2` 资产暂未包含本功能。</
