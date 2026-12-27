@@ -496,3 +496,18 @@
 - **但性能无收益**：临时细分 `CREATEPARTS` 显示 fast parser 下 `pre 33–35ms`（原 QSettings 38–42ms），`updateFromDisc create 59–75ms`（原 62–68ms），净节省在噪声内；原因：预读耗时主要是 **打开并读取 697 个 meta.ini 文件**（Defender 实时扫描/文件打开约 25ms wall，10 线程也无法再并行），而不是 QSettings CPU 解析；此前“完全不读 meta 文件”对照 `pre=9ms` 也印证这一点。
 - 结论：快速解析器已全部回退（恢复 mo2-mod `2db0072` 源码），临时日志/校验代码清除；构建后 `updateFromDisc create 59ms`、`OrganizerCore setup 79ms`、列宽基线一致、`error_lines=0`。若后续继续压缩这 25ms，只能做跨进程缓存（按 meta.ini mtime/size 持久化快照）或延迟加载元数据，收益约 20ms 但会引入缓存失效与额外文件，本轮未采用。
 - 便携 zip 保持 08:14:23 `test_zip30` 版（142.1 MB，149,029,667 B）。
+
+### 阶段 6 更新 28：meta.ini 持久化原始内容缓存 + 快速内存解析（2026-12-27 清晨）
+
+- 背景：更新 27 证明 `preReadMeta` 的 35–40ms 主要是**打开/读取 ~700 个 meta.ini**（Defender/IO），而非 QSettings CPU 解析；因此改为持久化原始字节缓存，暖启动时不再打开这些文件。
+- 改动（mo2-mod `fa18b42`，`modinforegular.h/.cpp` + `modinfo.cpp`，+615/-10 行）：
+  - 缓存文件 `<dataDir>/mod_meta_cache.dat`（QSaveFile 原子写入 + QDataStream，版本化魔数；本 V3test 数据 1,308,118 B），条目以清理后的 mod 路径为键，保存 `meta.ini` 的 mtime(ms)+size 与原始字节；仅文件缺失、mtime 或 size 变化时重读并在下次保存时更新；暖启动无变化时不再写缓存文件。
+  - `ModInfo::updateFromDisc` 在预读线程启动前 `loadMetaIniCache(dataDirectory)`，线程 join 后 `saveMetaIniCache`（失败则保持原路径）。
+  - 新增与 Qt 6.7.1 `qsettings.cpp` 语义对齐的内存 INI 解析器（行拆分/引号/`\xHH`/八进制/`@Variant` 无效颜色/`%XX`/`%UXXXX` 键转义/数组与 Plugins 组），只用于缓存命中/首次读取成功解析的文件；列表值、嵌套插件组、未知 `@` 值等一律回退 QSettings（安全兜底）。
+  - 校验：临时 `MO2_VERIFY_META_FAST` 逐字段对比 QSettings，冷启动与暖缓存两次均 0 处不一致（覆盖 V3test 全部 meta.ini，含预读线程重复调用 807 条记录）；校验代码已移除。
+- 实测 A/B（三轮交替，V3test）：
+  - 无缓存（冷）：`updateFromDisc create` 69 / 69 / 72ms，`OrganizerCore setup` 88 / 93 / 92ms；
+  - 有缓存（暖）：`create` 60 / 58 / 65ms，`setup` 83 / 80 / 86ms（清理验证代码后单轮 `create 55ms / updateFromDisc 61ms / setup 75ms`）；
+  - 列宽基线不变，`error_lines=0`。缓存文件不包含在交付 zip 中（运行时首次启动生成）。
+- zip 重打（08:41:23，142.1 MB，149,044,651 B）：`test_zip31` 全新解压两轮 `bad_lines=0`，冷启动 4.78s（Defender 扫描新 exe），第二轮热启动 0.60s。
+- 提交：mo2-mod `fa18b42`；workspace 报告同步。
