@@ -559,3 +559,14 @@
 - 临时探针与备份：`ui_mainwindow.h` 计时标记已还原（`__mark` 检查为 false）；`qtprobe/iconprobe2.cpp/.exe`、`iconprobe3.cpp/.exe`、`uic_marks.txt` 仅留在 qtprobe。
 - zip 重打（09:32:24，142.1 MB，149,048,408 B；`ModOrganizer.exe` 09:27:38）：`test_zip36` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，`titleAt` 1.89s（首次冷启动）/ 0.55s（热，100ms 轮询）；随后 20ms 轮询复测 0.451/0.459/0.459s。
 - 提交：mo2-mod `da0e399`；workspace 报告同步。
+### 阶段 6 更新 34：调查记录 + unmanaged 创建与文件树预取尾部重叠（2026-12-27 清晨）
+
+- 本轮调查（临时计时/探针均已还原或只留在 qtprobe）：
+  - Python 代理 init 约 67ms 细分（`GetTickCount64` 15.6ms 粒度 + 临时 marks，已还原；`plugin_python.dll` 重建还原 09:37:20，260,608 B）：`createPythonRunner` ≤15ms、`py::initialize_interpreter` ≤15ms、`import mobase` 约 31–47ms（最大头，含 PyQt6 QtCore/Gui/Widgets pyd 绑定加载）、`configure_python_logging` ≤15ms；`mobase` 导入依赖 PyQt6 类型注册，暂无可安全拆分点。
+  - splash `activateWindow` 30ms 探针（qtprobe/splashprobe）：最小 Qt 探针同样 show 8ms + activate 28–33ms；不调用 activate 则 show 40.8ms，总时间不变，属 Windows/Qt 固有，无优化空间。
+  - `updateFromDisc create` 细分（临时日志，已还原）：list 1.1–1.2、joinCache 0.2、preRead 24.9–26.0、cacheSave 0、createFrom 12.3–14.0、treeJoin 8.8–11.0、attach 0.1 ms。QFileInfo vs FindFirstFileW 探针（769 mods 单线程）：QFileInfo 18.3–20.5ms 快于 FindFirstFileW 24.0–25.3ms，不改 stat 路径。
+  - MainWindow ctor 细分（临时日志，已还原）：`setupToolbar` 1ms、toggles 0ms、`TaskProgressManager::tryCreateTaskbar` 13.2–15.0ms（其中 `winId()` 原生窗口创建 18–20ms 量级、`CoCreateInstance(CLSID_TaskbarList)` 仅 0.9ms）。尝试把 tryCreateTaskbar 延后到首帧后（0ms 定时器）实测只省 COM 约 1ms（`winId` 移入 show），在噪声内且改变初始化时机，已回退（`mainwindow.cpp` 还原，toolbar 回到 14–18ms）。
+- 改动（mo2-mod `492d6c5`，`modinfo.cpp` +27/-22）：`updateFromDisc` 中把 unmanaged（DLC/CC）ModInfo 创建从 `treeJoin` 之后移到 join 之前。此前 `createFrom` 结束后还要等树预取尾部 9–11ms，然后再串行 5–6ms 创建 unmanaged；现在这段主线程工作落在 join 等待内，理论确定省 5–6ms（join 等待 > unmanaged 时间）。创建顺序相对 regular mods 不变（regular 全部创建完才开始 unmanaged），ID/排序/覆盖语义不变；`updateFromDisc parts` 的 create 字段现包含 unmanaged（unmanaged 显示 0ms）。
+- 验证：V3test 探针多轮 `bad_lines=0`，`mods=778`（与改前一致），列宽基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[322,40,53,74]` 不变，`deferred column widths computed 14–18ms`。**计时说明**：改动后实测遇到机器负载升高（`LoadPercentage 56%`，Endfield 等进程在跑），`updateFromDisc` 出现 59–111ms 抖动（改前安静时段 create 50–51 + unmanaged 5–6 = 55–57ms），未能取得干净 A/B；收益按结构分析为确定性 5–6ms，未在安静环境复核。
+- zip 重打（09:52:10，142.1 MB，149,047,647 B；`ModOrganizer.exe` 09:49:30）：`test_zip37` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，高负载下 `titleAt` 2.53s（冷）/ 0.70s（热，100ms 轮询）。
+- 提交：mo2-mod `492d6c5`；workspace 报告同步。
