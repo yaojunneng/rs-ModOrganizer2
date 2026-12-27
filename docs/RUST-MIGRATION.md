@@ -8,7 +8,7 @@
 - 阶段 1 数据层练兵 ✅：M-01 `meta.ini` 键值提取 471 文件 0 差异；M-02/M-03 评估暂缓
 - 阶段 2 VFS 主攻 ⚠️：M-06 USVFS 单份节点名（`OffsetPtrT`），3/3 dirprobe + CLI VFS + 门禁通过；**2026-12-28 02:28 用户前两次实测成功进入游戏，第 3 次复现与 beta.3 逐字节同签名的 `NiSourceTexture::__vecDelDtor` exit 崩溃**（见 `HANDOFF.md` 第 6 节第 2 条的 02:32 结论校正：后台驻留不是根因）。**待做 A/B**：仅回退 usvfs 旧版 / beta.2 全套各连续 5 次，确定是否与 M-06 或整合包基线有关；此前不建议发布。
 - 阶段 3 归档与启动层 🔄：M-08a 命令行拆分 0 差异落地；M-07 BSA 与 M-08b 复核后暂缓，继续在此阶段寻找下一块高价值纯逻辑
-- 当前完整门禁 14/14 PASS；**2026-12-28 02:20 已按用户要求部署阶段 1–3 测试构建到 `E:\MO2-Rust-Portable`**（`scripts/test/deploy_local_portable.ps1`，652 运行时文件哈希 0 差异、ini 未变，旧版备份在 `E:\Modding\_archive\MO2-Rust-Portable-runtime-backup-20261228_021956\`），待用户实地测试；**未提交 git、未发布 Release**
+- 当前完整门禁 14/14 PASS；阶段 1–3 测试构建已部署到 `E:\MO2-Rust-Portable`（旧版备份在 `E:\Modding\_archive\MO2-Rust-Portable-runtime-backup-20261228_021956\`）；**已本地提交 `6d832cd`，未 push、未发布 Release**
 
 ## 1. 目标与边界
 
