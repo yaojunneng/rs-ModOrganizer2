@@ -709,3 +709,19 @@
 - zip 重打（12:23:01，142.5 MB，149,063,967 B；`ModOrganizer.exe` 12:22:50）：`test_zip51` 全新解压两轮 `X_EXIT=0`、`alive=True`、标题正常、`bad_lines=0`，冷启动 1.82s / 热启动 0.65s。
 - 提交：mo2-mod 新提交（`mainwindow.h/.cpp` 提权与恢复）；workspace 同步本报告。清理：`ziptest51`、`dist\_old_staging_v6_122249` 入回收站；`test_zip49/50.ps1`、旧 `old_MO2-*.zip`、探针、`vfs_lookup_result.txt(.old)`、日志（`install_logs_final9`）、`mod_meta_cache.dat` 归档。
 - 方向记录：用户确认“本来就是局部重写，用 Rust 重写最慢的部分就行”——维持原版 MO2 C++ 外壳 + Rust 热路径路线；后续优先用 Rust 覆盖剩余最慢模块（本轮插桩确认：`toolbar` 内 14ms 为 `tryCreateTaskbar`；`show()` 与首帧前 22–31ms 主要为 Qt 事件循环/布局/绘制，无单点大头）。
+
+### 阶段 6 更新 48：Rust mo2core 的 merge 热点优化（FileNode 紧凑 origins + FxHash + 预分配）（2026-12-27 中午）
+
+- 方向记录：用户确认“本来就是局部重写，用 Rust 重写最慢的部分就行”，继续维持原版 MO2 C++ 外壳 + Rust 热路径路线，后续优先用 Rust 覆盖剩余最慢部分。
+- Rust 内部 trace（`MO2CORE_TRACE_FILE`，V3test 一次刷新）：`binary export total 159.4ms（build_tree 131.9 = walk 78.1 + merge 47.7 + sort/clean ~6，serialize 11.3，drop 16.1），files 185408, bytes 14934682`；其中 merge 串行 24.8ms（204,462 raw 条目遍历 + fnv1a 分片 + 目录 display 表）、并行 20.8ms（8 线程 HashMap 合并，默认 SipHash + 每文件 `Vec<u32>` 与 display `String` 分配）。C++ 侧 `tree 102ms（lines 81.2 + rebuild origins 21.0）`、`steal+bsa 74ms`。
+- 改动（rust-mo2 `fffa00d`，`src/scan.rs` +142/-34）：
+  - `FileNode.origins: Vec<u32>` 改为 `primary: u32` 内联 + `alts: Vec<u32>`（`FileNode::single()` 不分配；仅多来源冲突文件 push alts；`sort_origins()` 在 `has_alts()` 时排序并令 `primary` 为最高优先级、`alts` 升序），消除约 185k 次 per-file Vec 堆分配及其释放。
+  - merge 相关 HashMap（`dir_disp`、`merge_bucket` 结果、`TreeBuild.files` 等）改用 `FxBuildHasher`（8 字节分块 rotate-multiply），替代 std 默认 SipHash。
+  - `merge_walked` 预先统计 `raw_entries`，对 `buckets` 与 `dir_disp` 预先 reserve，减少扩容搬移。
+- 正确性验证：`cargo test --release` 4/4 通过；用 V3test `modlist.txt` 启用且存在的 518 个来源生成 manifest，`mo2core_cli scan --threads 16` 输出 31,015,824 B 文本报告，剔除 T 行后改前/改后 SHA256 完全一致（`0E4018D7…`）；应用内 V3test 探针 `185408 files ... 0 bad lines`、无 `bad binary/truncated/empty tree`；CLI VFS `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。
+- 实测：
+  - CLI 交替 A/B（同 manifest、16 线程、同机交替，`MO2CORE_TRACE_FILE`）：**merge 33.9 / 36.9 → 28.0 / 29.0 ms**（serial 18.5 / 20.4 → 14.8 / 14.9ms，parallel 14.0 / 15.2 → 11.6 / 12.5ms）；walk 不变（74.8/73.6 → 75.6/75.1ms）。
+  - CLI `add_ms` 3 组 × 4 轮：旧 103.1–113.7（一次 158 毛刺）vs 新 94.8–111.1，中位数约 105 → 100ms，降幅小于 trace 中 merge 的下降，受负载噪声影响。
+  - 应用内本轮 V3test 探针：`scan 139.1 / 171.0 / 168.2ms`（改前同环境基线 160–222ms，负载波动大，未严格隔离）；serialize 10.6–19.4ms、drop 14.4–18.8ms 与基线 11.3 / 16.1ms 相当（处于噪声内）；`DirectoryRefresher::refresh()` 384–400ms。
+- zip 重打（12:28:57，142.5 MB，149,063,438 B；新 `mo2core.dll` 343,552 B，`ModOrganizer.exe` 12:22:50 为更新 47 的 UI 提权版）：`test_zip52` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 7.39s（新 `mo2core.dll` Defender 扫描）/ 热启动 0.54s。
+- 提交：rust-mo2 `fffa00d`；mo2-mod `4c17694`（更新 47）；workspace 同步本报告。清理：临时 `oldrust` git worktree 移除、`rust-mo2/target` 入回收站；`qtprobe` 报告/trace/脚本归档 `qtprobe_rust_merge`；日志归档 `install_logs_final10`；`test_zip51.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest52`、`dist\_old_staging_v6_122845` 入回收站。
