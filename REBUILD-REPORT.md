@@ -520,3 +520,11 @@
 - 交付缓存卫生：测试生成的 `mod_meta_cache.dat`/`.bak` 已移出 `install\bin` 到 `qtprobe\cache_backup`，不进入 zip；运行时首次启动自动创建。
 - zip 重打（08:45:47，142.1 MB，149,044,965 B）：`test_zip32` 全新解压两轮 `bad_lines=0`，`titleAt` 1.94s（首次冷启动）/ 0.66s（热）。
 - 提交：mo2-mod `d062f13`；workspace 报告同步。
+
+### 阶段 6 更新 30：archive 列表纳入 meta 缓存 v2（2026-12-27 清晨）
+
+- 在更新 28/29 的 `mod_meta_cache.dat` 基础上把每个 mod 的 `archives`（BSA/BA2 列表）与 `archivesComputed` 一并缓存，并把 mod 目录 mtime 纳入校验（与 `meta.ini` mtime/size 同时匹配才命中）；命中时直接使用缓存 archive 列表，跳过 `FindFirstFileW("*")` 扫描；任一 mtime/大小变化即重读/重扫并更新缓存。缓存格式升到 v2，旧 v1 文件安全失效重写。
+- 改动（mo2-mod `16a6c19`，`modinforegular.cpp`，+56/-65 行）；冷启动单轮 `create 67ms` 后暖启动 `51–54ms`，`updateFromDisc 57–61ms`，`OrganizerCore setup 71–75ms`；清理后单轮 `create 51ms / updateFromDisc 57ms / setup 72ms`；`allowListResize widths` 不变，`error_lines=0`；暖启动后缓存文件不再重写。
+- 交付卫生：测试生成的 `mod_meta_cache.dat` 等已移出 `install\bin` 到 `qtprobe\cache_backup`，不进入 zip；运行时首次启动自动生成。
+- zip 重打（08:49:59，142.1 MB，149,046,386 B）：`test_zip33` 全新解压两轮 `bad_lines=0`，`titleAt` 2.00s（首次冷启动）/ 0.65s（热）。
+- 提交：mo2-mod `16a6c19`；workspace 报告同步。
