@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 
 #include "pybind11_qt/pybind11_qt.h"
 #include <pybind11/embed.h>
@@ -337,6 +338,11 @@ namespace mo2::python {
                 // make a copy, otherwise we might end up calling the createPlugin() or
                 // createPlugins() function multiple time
                 py::dict moduleNamespace = mainModule.attr("__dict__").attr("copy")();
+
+                // Single-file plugins may import sibling modules in the same
+                // plugins folder (e.g. FNISPatches.py imports FNISTool). Add
+                // the script's directory to sys.path before evaluating it.
+                ensureFolderInPath(QFileInfo(identifier).absolutePath());
 
                 std::string temp = ToString(identifier);
                 py::eval_file(temp, moduleNamespace).is_none();

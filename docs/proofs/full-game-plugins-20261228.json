@@ -1,0 +1,28 @@
+{
+  "change_id": "full-game-plugins-20261228",
+  "date": "2026-12-28",
+  "risk_level": "L2",
+  "scope": "全游戏通用版收口：从官方 2.5.2 补齐 14 个其它游戏 DLL + basic_games + 6 个 Python 工具 + installer_omod + 3 个 FNIS Python 脚本（共 106 个插件，与官方一致）；修复 plugin_python 的 PythonRunner::load 单文件分支未把脚本目录加入 sys.path 的上游缺陷，使 FNIS 脚本 0 错误加载。",
+  "files": [
+    "components/plugins/plugin_python/src/runner/pythonrunner.cpp",
+    "scripts/package/install_official_plugins.ps1",
+    "README.md"
+  ],
+  "contract": {
+    "semantics": "PythonRunner::load 对单文件 .py 插件先调用 ensureFolderInPath(QFileInfo(identifier).absolutePath()) 再 eval_file，与已有的整模块分支行为对齐；仅在 sys.path 中增量插入 plugins 目录，不改变 eval_file 命名空间或插件生命周期；导入脚本只补缺不覆盖本项目定制 DLL/脚本。",
+    "abi": ["plugin_python ABI 不变；runner.dll / plugin_python.dll 重新编译并同步到构建根与本地便携"],
+    "rollback": "git 回滚本 commit；原 runner.dll 99CD7C39… / plugin_python.dll E1309789… 仍在旧版备份中，官方插件文件可从 Mod.Organizer-2.5.2.7z 复原"
+  },
+  "gates": {
+    "cargo_test": {"cmd": "cargo test --release", "exit_code": 0, "evidence": "4 passed; 0 failed"},
+    "diff_baseline": {"cmd": "run_diff.ps1", "exit_code": 0, "evidence": "DIFF_PASS，text/binary 与黄金基线逐字节一致"},
+    "compare": {"cmd": "run_meta_diff.ps1 + run_env_diff.ps1", "exit_code": 0, "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"},
+    "release_gate": {"cmd": "release_gate.ps1", "exit_code": 0, "evidence": "GATE_AUTO_PASS 14/14；全量插件启动 106 plugins / 0 errors / loadPlugins() 241–248ms 稳态", "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_050648.txt"}
+  },
+  "audit": {},
+  "known_risks": [
+    "全量插件加载使 loadPlugins() 从 61ms 增至 ~241–248ms（稳态），这是替代原版 MO2 全游戏通用的必要代价；-SkyrimOnly 可选子集 140ms。",
+    "未做真实 SKSE 长时运行（L4 手工项）；构建根与本地便携均已导入官方资产与重新编译的 runner.dll/plugin_python.dll。"
+  ],
+  "verdict": "PENDING"
+}

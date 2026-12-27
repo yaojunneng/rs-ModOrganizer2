@@ -2,20 +2,16 @@ param(
   [Parameter(Mandatory=$true)][string]$SourceDir,
   [string]$BuildRoot = $env:MO2_BUILD_ROOT,
   [string]$LocalRoot = '',
-  [switch]$AllGames,
+  [switch]$SkyrimOnly,
   [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
 if (-not $BuildRoot) { throw 'MO2_BUILD_ROOT is not set (or pass -BuildRoot).' }
 $src = Join-Path $SourceDir 'plugins'
 if (-not (Test-Path -LiteralPath $src)) { throw "no plugins dir under $SourceDir" }
-# Default: keep Skyrim SE + all built-in utility/installer plugins. Other game
-# plugins cost ~+170ms in loadPlugins() (61→233ms) and add 100+ unused games.
-$skipGames = -not $AllGames
-# Upstream FNIS Python scripts import each other before plugin_python adds
-# plugins/ to sys.path, causing ModuleNotFoundError on startup. check_fnis.dll
-# (FNIS Checker) stays; only these three legacy scripts are skipped.
-$skipFiles = @('FNISPatches.py', 'FNISTool.py', 'FNISToolReset.py')
+# Default is full-game universal parity with official MO2 2.5.2 (106 plugins).
+# -SkyrimOnly is an opt-in fast subset for Skyrim SE-only installs.
+$skipGames = $SkyrimOnly
 
 $added = @()
 function Copy-Missing([string]$from, [string]$to) {
@@ -28,7 +24,7 @@ function Copy-Missing([string]$from, [string]$to) {
 function Merge-Missing([string]$fromDir, [string]$toDir) {
   foreach ($f in (Get-ChildItem -LiteralPath $fromDir -File -Force)) {
     if ($script:skipGames -and $f.Name -match '^game_.*\.dll$' -and $f.Name -ne 'game_skyrimse.dll') { continue }
-    if ($script:skipFiles -contains $f.Name) { continue }
+    if ($script:skipGames -and @('FNISPatches.py','FNISTool.py','FNISToolReset.py') -contains $f.Name) { continue }
     Copy-Missing $f.FullName (Join-Path $toDir $f.Name)
   }
   foreach ($d in (Get-ChildItem -LiteralPath $fromDir -Directory -Force)) {
