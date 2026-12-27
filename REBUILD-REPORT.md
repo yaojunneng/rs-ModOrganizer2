@@ -570,3 +570,14 @@
 - 验证：V3test 探针多轮 `bad_lines=0`，`mods=778`（与改前一致），列宽基线 `modList=[263,120,80,0,64,0,0,159,0,53,0]`、`espList=[322,40,53,74]` 不变，`deferred column widths computed 14–18ms`。**计时说明**：改动后实测遇到机器负载升高（`LoadPercentage 56%`，Endfield 等进程在跑），`updateFromDisc` 出现 59–111ms 抖动（改前安静时段 create 50–51 + unmanaged 5–6 = 55–57ms），未能取得干净 A/B；收益按结构分析为确定性 5–6ms，未在安静环境复核。
 - zip 重打（09:52:10，142.1 MB，149,047,647 B；`ModOrganizer.exe` 09:49:30）：`test_zip37` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，高负载下 `titleAt` 2.53s（冷）/ 0.70s（热，100ms 轮询）。
 - 提交：mo2-mod `492d6c5`；workspace 报告同步。
+### 阶段 6 更新 35：splash 提前显示（UX：可见反馈提前约 190ms）（2026-12-27 清晨）
+
+- 背景：此前 splash 在 `MOApplication::run()` 创建，要等 `plugins`（~120ms）与 `OrganizerCore setup`（~70ms）全部完成后才显示，从日志起点算约 260–290ms 内用户看不到任何窗口。
+- 改动（mo2-mod `066bdbe`，`moapplication.h/.cpp`，+60/-10）：
+  - `MOApplication` 新增 `std::unique_ptr<MOSplash> m_splash`；`setup()` 读完设置（`OrganizerCore::setGlobalCoreDumpType` 之后）就构造并显示 splash（`game=nullptr`，只使用实例目录自带 `splash.png`；无实例 splash 或 dataPath 与 appdir 不一致时自动跳过，保持原路径）。
+  - 为不增加总耗时，在 `MOApplication` 构造函数里就投机启动后台线程解码 `<appdir>/splash.png`（便携实例 dataPath==appdir）；`setup()` 显示前 `join` 只用预解码好的 `QImage`（`pixmap 3 ms`，无同步解码）。dataPath 不一致时 setup 中旧的预解码分支会先 join 投机线程、清空并改解 dataPath 的 splash。
+  - `run()` 复用 `m_splash`（没有则按旧逻辑带 game plugin 创建），`mainWindow.show()` 后关闭；`resetForRestart()` 关闭并释放；`MOSplash::isOpen()` 供失败回退；`getSplashPath()` 增加 `game != nullptr` 保护。MOSplash 的 QLabel/TopMost/半透明属性/居中/预解码路径完全未变（透明效果保持）。
+- 实测（V3test 普通轮次，日志时间戳）：`splash timing` 出现在日志起点后 **63ms / 74ms**（改前同口径 01:39:07 轮为 263ms，此前多轮 260–330ms）；`pixmap 3 ms` 证明走预解码图、无额外 join 等待；`window show timing: ... splash close 1 ms`；`MainWindow ctor setupUi 16–20 ms`、`MainWindow setup 129 ms`（系统负载下）；`allowListResize widths` 基线不变、`bad_lines=0`。
+- 说明：按设计总工作量不变（show/activate 47ms 只是前移，投机解码隐藏在 ctor→settings 之间），首帧时间不应增加；本轮首帧绝对值受机器负载影响波动大（472–977ms，`plugins` 110–198ms 抖动），未做 A/B 结论。新建 exe 首次运行仍有 Defender 冷扫描（首轮 splash@291ms、firstPaint@977ms）。
+- zip 重打（09:57:45，142.1 MB，149,048,173 B；`ModOrganizer.exe` 09:55:39）：`test_zip38` 全新解压两轮 `X_EXIT=0`、`bad_lines=0`，冷启动 7.52s（新 exe Defender 扫描 + 负载），热启动 0.53s（100ms 轮询）；20ms 精确轮询三轮 0.559/0.705/0.567s（Load 28%，仅记录）。
+- 提交：mo2-mod `066bdbe`；workspace 报告同步。
