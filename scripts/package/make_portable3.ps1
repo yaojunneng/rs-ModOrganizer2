@@ -1,6 +1,6 @@
 param(
   [string]$BuildRoot = $env:MO2_BUILD_ROOT,
-  [string]$GamePath = 'C:\SteamLibrary\steamapps\common\Skyrim Special Edition'
+  [string]$GamePath = 'E:\SteamLibrary\steamapps\common\Skyrim Special Edition'
 )
 $ErrorActionPreference = 'Stop'
 if (-not $BuildRoot) { Write-Output 'ERROR: MO2_BUILD_ROOT is not set (pass -BuildRoot or set the env var; see scripts/README.md).'; exit 2 }

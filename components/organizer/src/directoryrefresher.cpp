@@ -463,7 +463,7 @@ void DirectoryRefresher::addMultipleModsFilesToStructure(
 }
 
 // ===========================================================================
-// Optional Rust refresher backend (mo2core.dll from the rust-mo2 crate).
+// Optional Rust refresher backend (mo2core.dll from the rust/mo2core crate).
 // The DLL is loaded from the directory of ModOrganizer.exe; when it is absent
 // or MO2_RUST_REFRESHER=0 is set, the original C++ walker runs unchanged.
 // ===========================================================================

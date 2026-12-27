@@ -14,6 +14,7 @@
 | `MO2_PORTABLE_ZIP` | 便携 zip 输出路径（可选，`pack_portable.ps1`） | 默认 `<BuildRoot>\dist\MO2-2.5.2-Rust-Portable.zip` |
 | `MO2_7ZIP` | 7-Zip 可执行文件路径 | 默认 `C:\Program Files\7-Zip\7z.exe` |
 | `MO2_VFSTEST_SOURCE_FILE` | `run_vfstest.ps1` 用来对照字节的 mod 源文件（可选） | 任意解压后应由 VFS 命中的文件 |
+| `MO2_VFSTEST_SRC` | `build_vfstest.bat` 的 vfstest 源码路径（可选） | 默认 `<BuildRoot>\qtprobe\vfstest.cpp` |
 
 PowerShell 示例（当前会话生效）：
 
@@ -29,10 +30,10 @@ $env:MO2_QT_ROOT    = 'E:\Modding\_deps\qt-6.7.1\6.7.1\msvc2019_64'
 ### build/
 - `dep_build.ps1 -Dep <name>`：CMake 配置 + `RelWithDebInfo --target INSTALL` 构建安装 `<BuildRoot>\mo2\build\modorganizer_super\<name>`（如 `modorganizer`、`plugin_python`、`installer_fomod_csharp`、`preview_dds`、`installer_wizard`）。可选 `-Generator`、`-Jobs`（默认 8）。
 - `build_usvfs2.bat`：用 msbuild 构建 `<BuildRoot>\mo2\build\usvfs\vsbuild\usvfs.sln` 的 `usvfs_dll`（Release|x64）。
-- `build_vfstest.bat`：用 `cl` 编译 `<BuildRoot>\qtprobe\vfstest.cpp` → `<BuildRoot>\vfstest.exe`（本地开发探针，不随仓库分发）。
+- `build_vfstest.bat`：用 `cl` 把本地探针源码（默认 `<BuildRoot>\qtprobe\vfstest.cpp`，可用 `MO2_VFSTEST_SRC` 指定）编译为 `<BuildRoot>\vfstest.exe`。探针源码不随仓库分发。
 
 ### package/
-- `make_portable3.ps1`：从 `mo2\install\bin` 生成便携 staging 目录 `dist\MO2-Rust-Portable`；模板文件取自 `scripts\assets\portable`。可选 `-GamePath`（写入初始 `ModOrganizer.ini`，默认 `C:\SteamLibrary\steamapps\common\Skyrim Special Edition`，仅初始值，可在 MO2 中更改）。
+- `make_portable3.ps1`：从 `mo2\install\bin` 生成便携 staging 目录 `dist\MO2-Rust-Portable`；模板文件取自 `scripts\assets\portable`。可选 `-GamePath`（写入初始 `ModOrganizer.ini`，默认 `E:\SteamLibrary\steamapps\common\Skyrim Special Edition`，与 `assets/portable/README.txt` 一致；仅初始值，可在 MO2 中更改）。
 - `pack_portable.ps1`：用 7-Zip 把 staging 打成便携 zip（旧 zip 改名归档为 `dist\old_MO2-*.zip`）。
 - `rebuild_zip3.ps1`：串联上面两步（旧 staging 改名为 `dist\_old_staging_v6_*`）。
 

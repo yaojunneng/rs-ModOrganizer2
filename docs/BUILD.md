@@ -162,7 +162,7 @@ $env:MO2_VFS_PREBUILD_TEST_MS='1200'; powershell -File scripts\test\run_vfstest.
 
 环境变量开关（`MO2_RUST_REFRESHER`、`MO2_NO_PYPREINIT`、`MO2_NO_CLRWARM`、`MO2_NO_FONTWARM`、`MO2_NO_MIMEWARM`、`MO2_NO_SPLASH_WARM`、`MO2_EVENTPROF`、`MO2_VFS_PREBUILD_TEST_MS`、`MO2_REFRESH_TEST_MS`、`MO2CORE_TRACE*`）含义见根目录 README；脚本变量见 [scripts/README.md](../scripts/README.md)。
 
-`vfstest.exe` 是本地开发验证程序（源码在构建根 `qtprobe\vfstest.cpp`，可用 `scripts\build\build_vfstest.bat` 编译），不随仓库分发。
+`vfstest.exe` 是本地开发验证程序（源码不随仓库分发；本地源码默认放 `<BuildRoot>\qtprobe\vfstest.cpp`，可用 `MO2_VFSTEST_SRC` 指定，用 `scripts\build\build_vfstest.bat` 编译）。
 
 ## 5. 构建注意事项/踩坑
 
