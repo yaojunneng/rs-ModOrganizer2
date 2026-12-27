@@ -309,10 +309,12 @@ private:
     unsigned long flags, const T &data)
   {
     auto* manager = allocator.get_segment_manager();
+    // build the node data first and move it into the node: copying it in the
+    // DirectoryTree constructor would allocate and copy the shared string twice
+    auto nodeData = createData<typename TreeT::DataT, T>(data, allocator);
 
     return manager->construct<TreeT>(bi::anonymous_instance)(
-      name, flags, TreeT::NodePtrT(),
-      createData<typename TreeT::DataT, T>(data, allocator), manager);
+      name, flags, TreeT::NodePtrT(), std::move(nodeData), manager);
   }
 
   typename TreeT::NodePtrT createSubPtr(TreeT *subNode)

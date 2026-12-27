@@ -1184,37 +1184,55 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
     const auto skipDirectories = context->skipDirectories();
     const auto skipFileSuffixes = context->skipFileSuffixes();
 
-    // phase 1: parallel enumeration of all batchable requests
-    if (!parallelIndices.empty()) {
-      size_t workers = threadCount == 0 ? std::thread::hardware_concurrency() : threadCount;
-      workers = std::max<size_t>(1, std::min<size_t>(workers, parallelIndices.size()));
-      if (workers <= 1) {
-        for (size_t idx : parallelIndices) {
-          enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
-        }
-      } else {
-        std::atomic<size_t> next{0};
-        std::vector<std::thread> pool;
-        pool.reserve(workers);
-        for (size_t t = 0; t < workers; ++t) {
-          pool.emplace_back([&]() {
-            for (;;) {
-              const size_t k = next.fetch_add(1, std::memory_order_relaxed);
-              if (k >= parallelIndices.size()) {
-                break;
-              }
-              enumerateBatchRequest(data[parallelIndices[k]], skipDirectories,
-                                    skipFileSuffixes);
-            }
-          });
-        }
+    // enumeration of the batchable requests runs on worker threads while the
+    // main thread inserts already-enumerated requests in request order
+    std::vector<std::atomic<unsigned char>> ready(count);
+    for (size_t i = 0; i < count; ++i) {
+      ready[i].store(0, std::memory_order_relaxed);
+    }
+
+    size_t workers = threadCount == 0 ? std::thread::hardware_concurrency() : threadCount;
+    workers = std::max<size_t>(
+        1, std::min<size_t>(workers, parallelIndices.empty() ? 1 : parallelIndices.size()));
+
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> pool;
+    pool.reserve(workers > 1 ? workers : 0);
+    struct ThreadJoiner {
+      std::vector<std::thread> &pool;
+      ~ThreadJoiner() {
         for (auto &th : pool) {
-          th.join();
+          if (th.joinable()) {
+            th.join();
+          }
         }
+      }
+    } joiner{pool};
+
+    if (parallelIndices.empty()) {
+      // nothing to enumerate
+    } else if (workers <= 1) {
+      for (size_t idx : parallelIndices) {
+        enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
+        ready[idx].store(1, std::memory_order_release);
+      }
+    } else {
+      for (size_t t = 0; t < workers; ++t) {
+        pool.emplace_back([&]() {
+          for (;;) {
+            const size_t k = next.fetch_add(1, std::memory_order_relaxed);
+            if (k >= parallelIndices.size()) {
+              break;
+            }
+            const size_t idx = parallelIndices[k];
+            enumerateBatchRequest(data[idx], skipDirectories, skipFileSuffixes);
+            ready[idx].store(1, std::memory_order_release);
+          }
+        });
       }
     }
 
-    // phase 2: serial insertion in request order (same overwrite semantics)
+    // insertion in request order (same overwrite semantics)
     for (int attempt = 0;; ++attempt) {
       try {
         for (size_t i = 0; i < count; ++i) {
@@ -1222,6 +1240,9 @@ BOOL WINAPI usvfsVirtualLinkDirectoriesStaticBatch(const usvfsDirLinkRequest *re
           if (!req.batchable) {
             usvfsVirtualLinkDirectoryStatic(req.source.c_str(), req.dest.c_str(), req.flags);
             continue;
+          }
+          while (ready[i].load(std::memory_order_acquire) == 0) {
+            std::this_thread::yield();
           }
           if (!assertPathExists(context->redirectionTable(), req.dest.c_str())) {
             continue;

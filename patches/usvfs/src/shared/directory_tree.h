@@ -284,9 +284,9 @@ public:
    **/
   DirectoryTree(
     std::string_view name, TreeFlags flags, const NodePtrT &parent,
-    const NodeDataT &data, const VoidAllocatorT &allocator) :
+    NodeDataT data, const VoidAllocatorT &allocator) :
       m_Parent(parent), m_Name(name),
-      m_Data(data), m_Nodes(allocator), m_Flags(flags)
+      m_Data(std::move(data)), m_Nodes(allocator), m_Flags(flags)
   {
   }
 
