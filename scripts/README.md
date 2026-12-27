@@ -41,7 +41,13 @@ $env:MO2_QT_ROOT    = 'E:\Modding\_deps\qt-6.7.1\6.7.1\msvc2019_64'
 - `probe_startup.ps1` / `probe_startup_cpp.ps1`：启动测试实例（`install\bin\ModOrganizer.exe`）9 秒后终止，从 `logs\mo_interface.log` 提取启动/刷新阶段耗时（Rust / 原 C++ 刷新路径）。
 - `measure_startup.ps1` / `measure_mem.ps1`：Rust 与 C++ 刷新路径的启动/内存对照（各 2 轮）。
 - `run_vfstest.ps1`：通过 `-p <Profile> run <vfstest.exe>` 验证 VFS 重定向结果（默认 profile `V3test`；可选 `-SourceFile` 对照源文件字节）。
+- `run_dirprobe.ps1`：跨进程目录枚举探针（期望 `FIND_FIRST_OK` / `NTQUERY_OK` / `DIRPROBE_DONE` / `DIRPROBE_PASS`），用于验证 USVFS 共享内存布局安全。
 - `run_shot.ps1`：启动 4 秒后截屏到 `<BuildRoot>\qtprobe\shot.png` 并输出关键启动日志。
+- `diff_harness.py` / `run_diff.ps1`：差分对拍框架与一键入口。从 V3test 生成 518-origin manifest，导出 `mo2core` 文本/二进制快照，与 `docs/diff-baselines/` 黄金基线逐字节比对；另提供通用 `snapshot --kind tree` 与 `compare`（文本逐行 / 二进制逐字节）。仅在语义确认变更后使用 `-UpdateBaseline`。
+- `run_meta_diff.ps1`：M-01 `meta.ini` C++/Rust 双跑对拍（`MO2_META_RUST=compare`，期望 `compare mismatches=0` / `META_DIFF_PASS`）。
+- `run_env_diff.ps1`：M-08a 命令行拆分 C++/Rust 双跑对拍 + 7 样本自检（`MO2_ENV_RUST=compare`，期望 `ENV_DIFF_PASS`）。
+- `commit_proof.py`：可提交证明校验器（`--proof docs/proofs/<id>.json`，规则见 `AGENTS.md`），缺项即 `PROOF_BLOCKED`（退出码 1）。
+- `release_gate.ps1`：发布门禁一键脚本（构建根卫生、cargo test、差分基线、meta/env 双跑、Rust/C++ 启动探针、CLI VFS + dirprobe），输出报告到 `<BuildRoot>\diff\release_gate_*.txt`。
 
 ## 注意
 

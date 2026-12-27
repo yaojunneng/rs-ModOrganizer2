@@ -11,7 +11,9 @@
 //! the same subset, so the two outputs are directly diffable.
 
 pub mod abi;
+pub mod env;
 pub mod manifest;
+pub mod meta;
 pub mod scan;
 
 pub use manifest::{parse_manifest, Origin};

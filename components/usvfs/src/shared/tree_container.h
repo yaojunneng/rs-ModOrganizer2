@@ -277,6 +277,7 @@ public:
         typename TreeT::NodePtrT newNode = createSubPtr(node);
         newNode->m_Self = typename TreeT::WeakPtrT(newNode);
         newNode->m_Parent = parent;
+        newNode->m_NameRef = &res.first->first;
         res.first->second = newNode;
         return newNode;
       } catch (...) {
@@ -384,6 +385,7 @@ private:
         subNode = base->m_Nodes.emplace(StringT(path.current(), allocator), newNode).first;
         subNode->second->m_Self = TreeT::WeakPtrT(subNode->second);
         subNode->second->m_Parent = base->m_Self;
+        subNode->second->m_NameRef = &subNode->first;
       }
 
       path.next();
@@ -401,12 +403,14 @@ private:
   * @note at the time this is called, destination needs to refer to the shm of "destination" so that
   *       objects can be allocated in the new tree
   */
-  void copyTree(TreeT *destination, const TreeT *reference)
+  void copyTree(TreeT *destination, const TreeT *reference, bool isRoot = true)
   {
     VoidAllocatorT allocator = VoidAllocatorT(m_SHM->get_segment_manager());
     destination->m_Flags = reference->m_Flags;
     dataAssign(destination->m_Data, reference->m_Data);
-    destination->m_Name.assign(reference->m_Name.c_str());
+    if (isRoot) {
+      destination->m_Name.assign(reference->name().c_str());
+    }
 
     for (const auto &kv : reference->m_Nodes) {
       TreeT *newNode = createSubNode(allocator, "", true, createEmpty());
@@ -417,8 +421,8 @@ private:
       newNode->m_Self = newNodePtr;
 
       TreeT *source = reinterpret_cast<TreeT*>(kv.second.get().get());
-      copyTree(newNode, source);
-      destination->set(newNode->m_Name, newNodePtr);
+      copyTree(newNode, source, false);
+      destination->set(StringT(source->name().c_str(), allocator), newNodePtr);
       newNode->m_Parent = destination->m_Self;
     }
   }

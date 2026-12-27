@@ -1,6 +1,7 @@
 #include "modinforegular.h"
 #include <windows.h>
 #include <algorithm>
+#include <atomic>
 
 #include "categories.h"
 #include "messagedialog.h"
@@ -10,6 +11,7 @@
 #include "report.h"
 #include "settings.h"
 #include <iplugingame.h>
+#include <log.h>
 
 #include <QApplication>
 #include <QDataStream>
@@ -293,13 +295,77 @@ QString metaCanonicalRootKey(const QString& key)
   return {};
 }
 
-bool parseMetaIniFast(const QByteArray& rawData, const QString& defaultGameName, ModInfoPreRead& pre)
-{
-  QByteArray data = rawData;
-  if (data.startsWith("\xef\xbb\xbf")) {
-    data.remove(0, 3);
+// M-01: Rust meta.ini key/value extraction (mo2core_meta_parse_kv).
+// C++ path is kept verbatim as the reference/fallback; MO2_META_RUST=0 forces
+// C++, MO2_META_RUST=compare runs both and logs any mismatch.
+struct MetaRustApi {
+  using ParseKvFn = unsigned char* (*)(const unsigned char*, std::size_t, std::size_t*);
+  using FreeBufferFn = void (*)(unsigned char*, std::size_t);
+  ParseKvFn parseKv = nullptr;
+  FreeBufferFn freeBuffer = nullptr;
+  HMODULE module = nullptr;
+
+  MetaRustApi()
+  {
+    wchar_t exePath[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+      log::warn("meta.ini Rust path: cannot resolve exe path");
+      return;
+    }
+    std::wstring dllPath(exePath);
+    const auto slash = dllPath.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return;
+    dllPath.resize(slash + 1);
+    dllPath += L"mo2core.dll";
+    module = LoadLibraryW(dllPath.c_str());
+    if (module == nullptr) {
+      log::warn("meta.ini Rust path: LoadLibraryW failed");
+      return;
+    }
+    parseKv = reinterpret_cast<ParseKvFn>(GetProcAddress(module, "mo2core_meta_parse_kv"));
+    freeBuffer = reinterpret_cast<FreeBufferFn>(GetProcAddress(module, "mo2core_free_buffer"));
+    if (parseKv == nullptr || freeBuffer == nullptr) {
+      log::warn("meta.ini Rust path: missing ABI exports (parseKv={} freeBuffer={})",
+                parseKv != nullptr, freeBuffer != nullptr);
+      FreeLibrary(module);
+      module = nullptr;
+      parseKv = nullptr;
+      freeBuffer = nullptr;
+    } else {
+      log::info("meta.ini Rust path: loaded mo2core_meta_parse_kv");
+    }
   }
-  QHash<QString, QString> vals;
+  ~MetaRustApi()
+  {
+    if (module != nullptr) FreeLibrary(module);
+  }
+  bool available() const { return parseKv != nullptr && freeBuffer != nullptr; }
+};
+
+MetaRustApi& metaRustApi()
+{
+  static MetaRustApi api;
+  return api;
+}
+
+int metaRustMode()
+{
+  static const int mode = []() {
+    const QByteArray v = qgetenv("MO2_META_RUST");
+    int m = 1;
+    if (v == "0") m = 0;
+    else if (v == "compare") m = 2;
+    log::info("meta.ini Rust path mode={} (0=cpp,1=rust,2=compare)", m);
+    return m;
+  }();
+  return mode;
+}
+
+std::atomic<int> g_metaRustMismatches{ 0 };
+
+bool parseMetaIniKvCpp(const QByteArray& data, QHash<QString, QString>& vals)
+{
   QString section;
   qsizetype dataPos = 0;
   for (;;) {
@@ -359,6 +425,91 @@ bool parseMetaIniFast(const QByteArray& rawData, const QString& defaultGameName,
       }
     }
     vals.insert(fullKey, value);
+  }
+  return true;
+}
+
+bool parseMetaIniKvRust(const QByteArray& data, QHash<QString, QString>& vals)
+{
+  auto& api = metaRustApi();
+  if (!api.available()) {
+    return false;
+  }
+  std::size_t len = 0;
+  unsigned char* raw = api.parseKv(
+      reinterpret_cast<const unsigned char*>(data.constData()),
+      static_cast<std::size_t>(data.size()), &len);
+  if (raw == nullptr) {
+    return false;
+  }
+  struct BufferGuard {
+    unsigned char* p;
+    std::size_t n;
+    ~BufferGuard()
+    {
+      if (p != nullptr && metaRustApi().freeBuffer != nullptr) {
+        metaRustApi().freeBuffer(p, n);
+      }
+    }
+  } guard{ raw, len };
+  // Length-prefixed entries: [u32 LE key_len][key][u32 LE value_len][value]
+  const unsigned char* p = raw;
+  const unsigned char* end = raw + len;
+  while (p < end) {
+    const std::size_t remaining = static_cast<std::size_t>(end - p);
+    if (remaining < 4) return false;
+    const quint32 klen = static_cast<quint32>(p[0]) |
+                         (static_cast<quint32>(p[1]) << 8) |
+                         (static_cast<quint32>(p[2]) << 16) |
+                         (static_cast<quint32>(p[3]) << 24);
+    p += 4;
+    if (static_cast<std::size_t>(end - p) < static_cast<std::size_t>(klen) + 4) return false;
+    const QString key = QString::fromUtf8(reinterpret_cast<const char*>(p),
+                                          static_cast<qsizetype>(klen));
+    p += klen;
+    const quint32 vlen = static_cast<quint32>(p[0]) |
+                         (static_cast<quint32>(p[1]) << 8) |
+                         (static_cast<quint32>(p[2]) << 16) |
+                         (static_cast<quint32>(p[3]) << 24);
+    p += 4;
+    if (static_cast<std::size_t>(end - p) < static_cast<std::size_t>(vlen)) return false;
+    const QString value = QString::fromUtf8(reinterpret_cast<const char*>(p),
+                                            static_cast<qsizetype>(vlen));
+    p += vlen;
+    vals.insert(key, value);
+  }
+  return true;
+}
+
+bool parseMetaIniFast(const QByteArray& rawData, const QString& defaultGameName, ModInfoPreRead& pre)
+{
+  QByteArray data = rawData;
+  if (data.startsWith("\xef\xbb\xbf")) {
+    data.remove(0, 3);
+  }
+  QHash<QString, QString> vals;
+  const int mode = metaRustMode();
+  if (mode == 2) {
+    QHash<QString, QString> cppVals;
+    QHash<QString, QString> rustVals;
+    const bool cppOk = parseMetaIniKvCpp(data, cppVals);
+    const bool rustOk = parseMetaIniKvRust(data, rustVals);
+    // Both paths rejecting the same file is agreement (C++ may have inserted
+    // partial entries before returning false); compare maps only when both succeed.
+    if (cppOk != rustOk || (cppOk && cppVals != rustVals)) {
+      const int mismatchIndex = ++g_metaRustMismatches;
+      log::error("meta.ini Rust/C++ mismatch #{}: cppOk={} rustOk={} cppKeys={} rustKeys={}",
+                 mismatchIndex, cppOk, rustOk, cppVals.size(), rustVals.size());
+    }
+    if (!cppOk) return false;
+    vals = std::move(cppVals);
+  } else {
+    bool ok = (mode != 1) ? false : parseMetaIniKvRust(data, vals);
+    if (!ok) {
+      vals.clear();
+      ok = parseMetaIniKvCpp(data, vals);
+      if (!ok) return false;
+    }
   }
 
   auto get = [&](const char* key) -> const QString* {
@@ -603,6 +754,9 @@ void ensureMetaIniCacheLoaded(const QString& dataDirectory)
 
 void saveMetaIniCache(const QString& dataDirectory)
 {
+  if (metaRustMode() == 2) {
+    log::info("meta.ini Rust/C++ compare mismatches={}", g_metaRustMismatches.load());
+  }
   QHash<QString, MetaCacheEntry> fresh;
   {
     QMutexLocker locker(&g_metaCacheMutex);

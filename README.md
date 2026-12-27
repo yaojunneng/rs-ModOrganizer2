@@ -81,6 +81,8 @@
 | 变量 | 作用 |
 |---|---|
 | `MO2_RUST_REFRESHER=0` | 强制回退原 C++ 目录刷新（缺省或为 1 时优先 Rust 后端，`mo2core.dll` 缺失/失败自动回退） |
+| `MO2_META_RUST` | `meta.ini` 键值提取后端：`0`=C++、`1`（缺省）=Rust+回退、`compare`=双跑逐键值比对 |
+| `MO2_ENV_RUST` | 命令行拆分后端：`0`=C++、`1`（缺省）=Rust+回退、`compare`=双跑+7 样本自检 |
 | `MO2_NO_PYPREINIT` | 关闭 Python 提前初始化（回退为 Python Proxy 加载时在主线程初始化） |
 | `MO2_NO_CLRWARM` | 关闭 C# Fomod 插件 CLR 后台预热 |
 | `MO2_NO_FONTWARM` / `MO2_NO_MIMEWARM` / `MO2_NO_SPLASH_WARM` | 关闭对应的后台预热线程（调试用） |
@@ -140,4 +142,4 @@ powershell -File scripts\test\run_vfstest.ps1        # CLI VFS 重定向验证�
 - [ModOrganizer2/modorganizer-plugin_python](https://github.com/ModOrganizer2/modorganizer-plugin_python)、[modorganizer-installer_fomod_csharp](https://github.com/ModOrganizer2/modorganizer-installer_fomod_csharp)、[modorganizer-preview_dds](https://github.com/ModOrganizer2/modorganizer-preview_dds)、[modorganizer-installer_wizard](https://github.com/ModOrganizer2/modorganizer-installer_wizard)
 - PyQt6 / Qt 6.7.1（GPLv3 版）、CPython 3.12.3、Boost、spdlog、OpenSSL 等第三方依赖
 
-完整的构建与修改历史、每次优化/回退的测量记录见 [REBUILD-REPORT.md](REBUILD-REPORT.md)。
+开发规范、风险分级与可提交证明见 [AGENTS.md](AGENTS.md)；模块台账见 [docs/RUST-MIGRATION.md](docs/RUST-MIGRATION.md)；构建与修改历史见 [REBUILD-REPORT.md](REBUILD-REPORT.md)。

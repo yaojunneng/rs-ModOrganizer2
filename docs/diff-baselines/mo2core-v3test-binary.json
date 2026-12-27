@@ -1,0 +1,16 @@
+{
+  "kind": "mo2core-binary",
+  "label": "current",
+  "sha256": "B8FC786AC8EDE519A38F67B3675279E529625251064B5A50A8368A2DE275CB64",
+  "bytes": 13815102,
+  "elapsed_ms": 142.219,
+  "tool": {
+    "path": "E:\\Modding\\projects\\mo2-rust-rebuild\\mo2\\install\\bin\\mo2core.dll",
+    "sha256": "D9F17FB829529A020C27D45351CA1BCD49CBACD5538D8DFBCFFD6F6F42C18121"
+  },
+  "input": {
+    "manifest": "E:\\Modding\\projects\\mo2-rust-rebuild\\diff\\v3test_manifest.tsv",
+    "sha256": "5944009D89C9CADD681A837E7CB02D6C761183C4299E2A780021606A271E95B6"
+  },
+  "timestamp": "2026-12-27T19:01:56Z"
+}

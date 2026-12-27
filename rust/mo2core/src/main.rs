@@ -15,9 +15,32 @@ fn arg_value(args: &[String], key: &str, def: Option<&str>) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 2 && args[1] == "meta-parse" {
+        let in_path = arg_value(&args, "--in", None).unwrap_or_else(|| {
+            eprintln!("--in required");
+            std::process::exit(1);
+        });
+        let out_path = arg_value(&args, "--out", None).unwrap_or_else(|| {
+            eprintln!("--out required");
+            std::process::exit(1);
+        });
+        let bytes = std::fs::read(&in_path).unwrap_or_else(|e| {
+            eprintln!("cannot read {}: {}", in_path, e);
+            std::process::exit(1);
+        });
+        let tsv = mo2core::meta::parse_meta_ini_kv(&bytes).unwrap_or_else(|_| {
+            eprintln!("meta parse failed: {}", in_path);
+            std::process::exit(1);
+        });
+        std::fs::write(&out_path, tsv.as_bytes()).unwrap_or_else(|e| {
+            eprintln!("cannot write {}: {}", out_path, e);
+            std::process::exit(1);
+        });
+        return;
+    }
     if args.len() < 2 || args[1] != "scan" {
         eprintln!(
-            "usage: mo2core_cli scan --manifest <tsv> --out <file> [--threads N] [--repeat K] [--quiet]"
+            "usage: mo2core_cli scan --manifest <tsv> --out <file> [--threads N] [--repeat K] [--quiet]\n       mo2core_cli meta-parse --in <meta.ini> --out <tsv>"
         );
         std::process::exit(1);
     }

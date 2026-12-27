@@ -1,0 +1,102 @@
+{
+  "change_id": "phase0-to-3-20261228",
+  "date": "2026-12-28",
+  "risk_level": "L3",
+  "scope": "阶段 0-3：差分对拍框架与门禁；M-01 meta.ini 键值提取 Rust 化；M-06 USVFS 单份节点名（OffsetPtrT）及审计修复；M-08a 命令行拆分 Rust 化。测试构建，未发布。",
+  "files": [
+    "rust/mo2core/src/meta.rs",
+    "rust/mo2core/src/env.rs",
+    "rust/mo2core/src/abi.rs",
+    "rust/mo2core/src/lib.rs",
+    "rust/mo2core/src/main.rs",
+    "components/organizer/src/modinforegular.cpp",
+    "components/organizer/src/env.cpp",
+    "components/usvfs/src/shared/directory_tree.h",
+    "components/usvfs/src/shared/tree_container.h",
+    "scripts/test/diff_harness.py",
+    "scripts/test/run_diff.ps1",
+    "scripts/test/run_meta_diff.ps1",
+    "scripts/test/run_env_diff.ps1",
+    "scripts/test/run_dirprobe.ps1",
+    "scripts/test/release_gate.ps1",
+    "scripts/test/deploy_local_portable.ps1",
+    "scripts/test/switch_local_portable.ps1",
+    "docs/RUST-MIGRATION.md",
+    "AGENTS.md",
+    "docs/diff-baselines/mo2core-v3test-text.json",
+    "docs/diff-baselines/mo2core-v3test-binary.json"
+  ],
+  "contract": {
+    "semantics": "M-01: Rust 产出长度前缀二进制键值表与 C++ parseMetaIniFast 键值提取逐键值一致（471 文件 0 差异），Qt 类型解释保留 C++。M-08a: UTF-16 命令行拆分与 C++ splitExeAndArguments 等价（7 样本 0 差异）。M-06: 子节点用 OffsetPtrT<const StringT> 指向父 m_Nodes map key，仅根节点保留独立 StringT；跨进程相对偏移，无裸指针/string_view；set/addChildNode/addNode/copyTree 全部绑定 m_NameRef。",
+    "abi": [
+      "mo2core_meta_parse_kv(raw, len, out_len) -> [u32 LE klen][key][u32 LE vlen][value]",
+      "mo2core_env_split_cmdline(cmd_utf16, len, out_len) -> [u32 LE exe_len][exe][u32 LE args_len][args]"
+    ],
+    "rollback": "MO2_META_RUST=0 / MO2_ENV_RUST=0 回退 C++ 路径；USVFS 旧版 3BDA735C... 备份于 E:/Modding/_archive/mo2-rust-cleanup-20261227/usvfs_x64_3BDA735C_before_single_name_20261228.dll；审计前版 A65F8812... 备份于同目录 usvfs_x64_A65F8812_before_nameref_fix_20261228.dll；本地便携 beta.2 运行时备份于 E:/Modding/_archive/MO2-Rust-Portable-runtime-backup-20261228_021956/；scripts/test/switch_local_portable.ps1 可一键切换 new / old-usvfs / beta2。"
+  },
+  "gates": {
+    "cargo_test": {
+      "cmd": "cargo test --release --manifest-path rust/mo2core/Cargo.toml",
+      "exit_code": 0,
+      "evidence": "4 passed; 0 failed; 0 ignored (unit 2 + synthetic 4 in separate runs); see release_gate_20261228_030157.txt"
+    },
+    "diff_baseline": {
+      "cmd": "powershell -File scripts/test/run_diff.ps1",
+      "exit_code": 0,
+      "evidence": "DIFF_PASS；text 7BF3198040B65EE0F7A3124F3F42ADF7B5262CBB2318C4F8B9B96F93E2599375 / binary B8FC786AC8EDE519A38F67B3675279E529625251064B5A50A8368A2DE275CB64；03:01 基线失效经逐行 diff 归因于用户更新 PGLite 删除 classification.bin（数据变化非代码回归）后重建"
+    },
+    "compare": {
+      "cmd": "run_meta_diff.ps1 + run_env_diff.ps1 (MO2_META_RUST=compare / MO2_ENV_RUST=compare)",
+      "exit_code": 0,
+      "evidence": "meta.ini 471 文件 compare mismatches=0；cmdline 7 样本 + 实际调用 compare mismatches=0"
+    },
+    "release_gate": {
+      "cmd": "powershell -File scripts/test/release_gate.ps1",
+      "exit_code": 0,
+      "evidence": "GATE_AUTO_PASS (14/14, manual items still required)",
+      "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_030157.txt"
+    },
+    "dirprobe_3x": {
+      "cmd": "3x powershell -File scripts/test/run_dirprobe.ps1",
+      "exit_code": 0,
+      "evidence": "3/3 DIRPROBE_PASS, MO2_EXIT=0 (含 NtQueryDirectoryFileEx 跨进程枚举)"
+    },
+    "vfs_cli": {
+      "cmd": "powershell -File scripts/test/run_vfstest.ps1",
+      "exit_code": 0,
+      "evidence": "OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31, MO2_EXIT=0"
+    }
+  },
+  "audit": {
+    "member_access_coverage": {
+      "pass": true,
+      "evidence": "grep -rn m_Name src 仅 11 处；grep -rn m_Nodes.emplace|insert src 仅 3 处（directory_tree.h:600 set、tree_container.h:273 addChildNode、tree_container.h:384 addNode），三处全部绑定 m_NameRef"
+    },
+    "encapsulation_bypass": {
+      "pass": true,
+      "evidence": "addChildNode 与 addNode 中间目录原本绕过 set() 导致 m_NameRef 为空，已补绑定；copyTree 新增 isRoot 参数，递归传 false，避免子节点误判为根"
+    },
+    "cross_process_safety": {
+      "pass": true,
+      "evidence": "members: StringT m_Name + OffsetPtrT<const StringT> m_NameRef（bi::offset_ptr<const StringT, int32_t, uint64_t>，与 VoidPointerT 一致）；m_Nodes 为 bmi::multi_index_container 节点型容器，key 地址稳定；无裸指针/string_view；3/3 dirprobe 通过"
+    },
+    "lifetime": {
+      "pass": true,
+      "evidence": "节点删除时自身销毁，其 m_NameRef 一并销毁，无其它节点指向该 key；根节点在 TreeMeta 构造时 !parent 分支保留独立 m_Name；name()/path() 在 m_NameRef==null 时回退 m_Name"
+    },
+    "recursion_edge_cases": {
+      "pass": true,
+      "evidence": "copyTree(destination, reference, bool isRoot=true)，顶层根 assign 名称，递归传 false 不重复分配；set() 重复 key 分支绑定已存在 key；addChildNode 异常分支 erase 已 emplace 条目"
+    },
+    "probe_blind_spots": {
+      "pass": true,
+      "evidence": "dirprobe 枚举目录主要读 m_Nodes 的 key，不经过 node.name()/path()，故测不到 m_NameRef 漏绑；该盲区由 static audit 的 member_access_coverage + encapsulation_bypass 覆盖（已实际抓出并修复 2 处漏绑）"
+    }
+  },
+  "known_risks": [
+    "概率性 NiSourceTexture::__vecDelDtor+0x3c / exit() 崩溃在 02:32 复现一次；用户更新 PGLite 并安装 Mesh Reload Framework 后多次启动无崩溃，疑似旧 PGLite 兼容问题，但尚未达到 L4 的 ≥5 次连续 + 基线对照门槛，故本改动仅作测试构建，不发布 Release。",
+    "M-06 单份节点名实测 VFS mapping 688 vs 698ms（旧 vs 新），无时序收益，主要收益为每节点省一次共享内存字符串分配；共享内存段固定 128MB，RSS 不下降。",
+    "手工项未完成：全新解压两轮测试、真实 SKSE ≥5 次连续 A/B（更新 PGLite 后需由用户继续积累）。"
+  ],
+  "verdict": "PENDING"
+}

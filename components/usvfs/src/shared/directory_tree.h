@@ -285,9 +285,14 @@ public:
   DirectoryTree(
     std::string_view name, TreeFlags flags, const NodePtrT &parent,
     NodeDataT data, const VoidAllocatorT &allocator) :
-      m_Parent(parent), m_Name(name.begin(), name.end(), allocator),
+      m_Parent(parent), m_Name(allocator),
       m_Data(std::move(data)), m_Nodes(allocator), m_Flags(flags)
   {
+    // Only the root owns its name: children point to their parent's map key
+    // via m_NameRef (set in set()). An empty StringT does not allocate.
+    if (!parent) {
+      m_Name.assign(name.begin(), name.end());
+    }
   }
 
   ~DirectoryTree()
@@ -308,14 +313,16 @@ public:
    */
   fs::path path() const
   {
+    const char *namePtr = m_NameRef.get() != nullptr ? m_NameRef->c_str() : m_Name.c_str();
+    const size_t nameLen = m_NameRef.get() != nullptr ? m_NameRef->size() : m_Name.size();
     if (m_Parent.lock().get() == nullptr) {
-      if (m_Name.size() == 0) {
+      if (nameLen == 0) {
         return fs::path();
       } else {
-        return fs::path(m_Name.c_str()) / "\\";
+        return fs::path(namePtr) / "\\";
       }
     } else {
-      return m_Parent.lock()->path() / m_Name.c_str();
+      return m_Parent.lock()->path() / namePtr;
     }
   }
 
@@ -332,7 +339,7 @@ public:
    */
   std::string name() const
   {
-    return m_Name.c_str();
+    return m_NameRef.get() != nullptr ? m_NameRef->c_str() : m_Name.c_str();
   }
 
   /**
@@ -573,15 +580,16 @@ public:
   void removeFromTree()
   {
     if (auto par = parent()) {
-      spdlog::get("usvfs")->info("remove from tree {}", m_Name.c_str());
-      auto self = par->m_Nodes.find(m_Name.c_str());
+      const std::string curName = name();
+      spdlog::get("usvfs")->info("remove from tree {}", curName);
+      auto self = par->m_Nodes.find(curName);
       if (self != par->m_Nodes.end()) {
         par->erase(self);
       }
       else {
         //trying to remove a node that does not exist, most likely because it was already removed in a lower level call.
         //this is known to happen when MoveFile has the MOVEFILE_COPY_ALLOWED flag and moving a mapped file.
-        spdlog::get("usvfs")->warn("Failed to remove inexisting node from tree: {}", m_Name.c_str());
+        spdlog::get("usvfs")->warn("Failed to remove inexisting node from tree: {}", curName);
       }
     }
   }
@@ -593,6 +601,10 @@ PRIVATE:
     if (!res.second) {
       res.first->second = value;
     }
+    // Cross-process safe offset into the multi_index node key (node addresses
+    // are stable across insertions). Avoids a second shared-memory StringT
+    // allocation per node. Never store a raw pointer or string_view here.
+    value->m_NameRef = &res.first->first;
   }
 
   WeakPtrT findRoot() const
@@ -697,10 +709,12 @@ PRIVATE:
   WeakPtrT m_Parent;
   WeakPtrT m_Self;
 
-  // Must stay a shared-memory StringT (not std::string_view): the tree is
-  // mapped at different base addresses in every injected process, so raw
-  // pointers (including string_view into map keys) are invalid across processes.
+  // Root owns its name; children store a cross-process safe OffsetPtrT into
+  // their key in the parent's m_Nodes (single shared-memory string per node).
+  // Never use a raw pointer or std::string_view: the tree is mapped at
+  // different base addresses in every injected process (beta.1 crash).
   StringT m_Name;
+  OffsetPtrT<const StringT> m_NameRef;
   NodeDataT m_Data;
 
   NodeMapT m_Nodes;

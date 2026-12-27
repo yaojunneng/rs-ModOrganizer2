@@ -134,11 +134,90 @@ pub unsafe extern "C" fn mo2core_scan_manifest_binary(
     }
 }
 
-/// Frees a buffer returned by `mo2core_scan_manifest_binary`.
+/// Parses raw meta.ini bytes into length-prefixed binary entries
+/// (`[u32 LE key_len][key][u32 LE value_len][value]`).
+/// Mirrors the byte-level extraction layer of `parseMetaIniFast` in C++;
+/// Qt-typed interpretation stays in C++. Release with `mo2core_free_buffer`.
+/// Returns null on error (out_len is then 0).
 ///
 /// # Safety
-/// `p` and `len` must be exactly what `mo2core_scan_manifest_binary`
-/// returned and not freed before.
+/// `raw` must point to `raw_len` readable bytes (or be null when `raw_len == 0`);
+/// `out_len` must be null or point to a writable `usize`.
+#[no_mangle]
+pub unsafe extern "C" fn mo2core_meta_parse_kv(
+    raw: *const u8,
+    raw_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if !out_len.is_null() {
+        unsafe { *out_len = 0 };
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>, ()> {
+        let bytes = if raw.is_null() {
+            if raw_len != 0 { return Err(()); }
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(raw, raw_len) }
+        };
+        crate::meta::parse_meta_ini_kv_binary(bytes)
+    }));
+    match result {
+        Ok(Ok(bytes)) => {
+            let boxed: Box<[u8]> = bytes.into_boxed_slice();
+            let len = boxed.len();
+            if !out_len.is_null() {
+                unsafe { *out_len = len };
+            }
+            Box::into_raw(boxed) as *mut u8
+        }
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Splits a Windows command line into (exe, args) using the same rules as
+/// `env.cpp::splitExeAndArguments`. Input is `len` UTF-16 code units; output is
+/// `[u32 LE exe_len][exe utf8][u32 LE args_len][args utf8]`.
+/// Returns null on a missing terminating quote. Release with `mo2core_free_buffer`.
+///
+/// # Safety
+/// `cmd_utf16` must point to `len` readable u16 values (or be null when `len == 0`);
+/// `out_len` must be null or point to a writable `usize`.
+#[no_mangle]
+pub unsafe extern "C" fn mo2core_env_split_cmdline(
+    cmd_utf16: *const u16,
+    len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    if !out_len.is_null() {
+        unsafe { *out_len = 0 };
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Option<Vec<u8>> {
+        let units = if cmd_utf16.is_null() {
+            if len != 0 { return None; }
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(cmd_utf16, len) }
+        };
+        crate::env::split_exe_and_arguments_binary(units)
+    }));
+    match result {
+        Ok(Some(bytes)) => {
+            let boxed: Box<[u8]> = bytes.into_boxed_slice();
+            let n = boxed.len();
+            if !out_len.is_null() {
+                unsafe { *out_len = n };
+            }
+            Box::into_raw(boxed) as *mut u8
+        }
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Frees a buffer returned by `mo2core_scan_manifest_binary`,
+/// `mo2core_meta_parse_kv` or `mo2core_env_split_cmdline`.
+///
+/// # Safety
+/// `p` and `len` must be exactly what the export returned and not freed before.
 #[no_mangle]
 pub unsafe extern "C" fn mo2core_free_buffer(p: *mut u8, len: usize) {
     if !p.is_null() {

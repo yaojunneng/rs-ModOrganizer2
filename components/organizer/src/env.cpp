@@ -9,11 +9,15 @@
 #include "shared/util.h"
 #include <log.h>
 #include <utility.h>
+#include <windows.h>
+#include <atomic>
 
 namespace env
 {
 
 using namespace MOBase;
+
+void runEnvRustCompareSamples();
 
 Console::Console() : m_hasConsole(false), m_in(nullptr), m_out(nullptr), m_err(nullptr)
 {
@@ -128,7 +132,10 @@ void ModuleNotification::fire(QString path, std::size_t fileSize)
   }
 }
 
-Environment::Environment() {}
+Environment::Environment()
+{
+  runEnvRustCompareSamples();
+}
 
 // anchor
 Environment::~Environment() = default;
@@ -732,7 +739,66 @@ QString formatCommandLine(const QFileInfo& targetInfo, const QString& cmd)
   return s.trimmed();
 }
 
-std::pair<QString, QString> splitExeAndArguments(const QString& cmd)
+// M-08a: Rust cmdline splitting (mo2core_env_split_cmdline).
+// C++ path is kept verbatim as reference/fallback; MO2_ENV_RUST=0 forces C++,
+// MO2_ENV_RUST=compare runs both (including a fixed sample set) and logs diffs.
+struct EnvRustApi {
+  using SplitFn = unsigned char* (*)(const unsigned short*, std::size_t, std::size_t*);
+  using FreeBufferFn = void (*)(unsigned char*, std::size_t);
+  SplitFn split = nullptr;
+  FreeBufferFn freeBuffer = nullptr;
+  HMODULE module = nullptr;
+
+  EnvRustApi()
+  {
+    wchar_t exePath[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    std::wstring dllPath(exePath);
+    const auto slash = dllPath.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return;
+    dllPath.resize(slash + 1);
+    dllPath += L"mo2core.dll";
+    module = LoadLibraryW(dllPath.c_str());
+    if (module == nullptr) return;
+    split = reinterpret_cast<SplitFn>(GetProcAddress(module, "mo2core_env_split_cmdline"));
+    freeBuffer = reinterpret_cast<FreeBufferFn>(GetProcAddress(module, "mo2core_free_buffer"));
+    if (split == nullptr || freeBuffer == nullptr) {
+      FreeLibrary(module);
+      module = nullptr;
+      split = nullptr;
+      freeBuffer = nullptr;
+    }
+  }
+  ~EnvRustApi()
+  {
+    if (module != nullptr) FreeLibrary(module);
+  }
+  bool available() const { return split != nullptr && freeBuffer != nullptr; }
+};
+
+EnvRustApi& envRustApi()
+{
+  static EnvRustApi api;
+  return api;
+}
+
+int envRustMode()
+{
+  static const int mode = []() {
+    const QByteArray v = qgetenv("MO2_ENV_RUST");
+    int m = 1;
+    if (v == "0") m = 0;
+    else if (v == "compare") m = 2;
+    log::info("env cmdline Rust path mode={} (0=cpp,1=rust,2=compare)", m);
+    return m;
+  }();
+  return mode;
+}
+
+std::atomic<int> g_envRustMismatches{ 0 };
+
+std::pair<QString, QString> splitExeAndArgumentsCpp(const QString& cmd)
 {
   int exeBegin = 0;
   int exeEnd   = -1;
@@ -758,6 +824,103 @@ std::pair<QString, QString> splitExeAndArguments(const QString& cmd)
   QString args = cmd.mid(exeEnd + 1).trimmed();
 
   return {std::move(exe), std::move(args)};
+}
+
+bool splitExeAndArgumentsRust(const QString& cmd, std::pair<QString, QString>& out)
+{
+  auto& api = envRustApi();
+  if (!api.available()) return false;
+  std::size_t len = 0;
+  unsigned char* raw = api.split(
+      reinterpret_cast<const unsigned short*>(cmd.utf16()),
+      static_cast<std::size_t>(cmd.size()), &len);
+  if (raw == nullptr) return false;
+  struct BufferGuard {
+    unsigned char* p;
+    std::size_t n;
+    ~BufferGuard()
+    {
+      if (p != nullptr && envRustApi().freeBuffer != nullptr) {
+        envRustApi().freeBuffer(p, n);
+      }
+    }
+  } guard{ raw, len };
+  const unsigned char* p = raw;
+  const unsigned char* end = raw + len;
+  auto readString = [&](QString& dst) -> bool {
+    if (static_cast<std::size_t>(end - p) < 4) return false;
+    const quint32 n = static_cast<quint32>(p[0]) |
+                      (static_cast<quint32>(p[1]) << 8) |
+                      (static_cast<quint32>(p[2]) << 16) |
+                      (static_cast<quint32>(p[3]) << 24);
+    p += 4;
+    if (static_cast<std::size_t>(end - p) < static_cast<std::size_t>(n)) return false;
+    dst = QString::fromUtf8(reinterpret_cast<const char*>(p), static_cast<qsizetype>(n));
+    p += n;
+    return true;
+  };
+  QString exe, args;
+  if (!readString(exe) || !readString(args)) return false;
+  out = {std::move(exe), std::move(args)};
+  return true;
+}
+
+void runEnvRustCompareSamples();
+
+std::pair<QString, QString> splitExeAndArguments(const QString& cmd)
+{
+  const int mode = envRustMode();
+  if (mode == 2) {
+    static const bool samplesDone = []() {
+      runEnvRustCompareSamples();
+      return true;
+    }();
+    (void)samplesDone;
+    const auto cppRes = splitExeAndArgumentsCpp(cmd);
+    std::pair<QString, QString> rustRes;
+    const bool rustOk = splitExeAndArgumentsRust(cmd, rustRes);
+    const bool cppFailed = cppRes.first.isEmpty() && cppRes.second.isEmpty();
+    const bool agree = (cppFailed && !rustOk) || (rustOk && cppRes == rustRes);
+    if (!agree) {
+      ++g_envRustMismatches;
+      log::error("env cmdline Rust/C++ mismatch: cpp=[{}|{}] rustOk={} rust=[{}|{}]",
+                 cppRes.first, cppRes.second, rustOk, rustRes.first, rustRes.second);
+    }
+    return cppRes;
+  }
+  std::pair<QString, QString> res;
+  if (mode == 1 && splitExeAndArgumentsRust(cmd, res)) {
+    return res;
+  }
+  return splitExeAndArgumentsCpp(cmd);
+}
+
+void runEnvRustCompareSamples()
+{
+  if (envRustMode() != 2) return;
+  static const char* const samples[] = {
+    R"("C:\Program Files\App\app.exe" --flag "a b")",
+    R"(  C:\app.exe   --flag  )",
+    R"("D:\中文 路径\工具.exe" /q)",
+    "only.exe",
+    R"("C:\app.exe --flag)",
+    R"("" --arg)",
+    "",
+  };
+  for (const char* s : samples) {
+    const QString cmd = QString::fromUtf8(s);
+    const auto cppRes = splitExeAndArgumentsCpp(cmd);
+    std::pair<QString, QString> rustRes;
+    const bool rustOk = splitExeAndArgumentsRust(cmd, rustRes);
+    const bool cppFailed = cppRes.first.isEmpty() && cppRes.second.isEmpty();
+    const bool agree = (cppFailed && !rustOk) || (rustOk && cppRes == rustRes);
+    if (!agree) {
+      ++g_envRustMismatches;
+      log::error("env cmdline sample mismatch [{}]: cpp=[{}|{}] rustOk={} rust=[{}|{}]",
+                 cmd, cppRes.first, cppRes.second, rustOk, rustRes.first, rustRes.second);
+    }
+  }
+  log::info("env cmdline Rust/C++ compare mismatches={}", g_envRustMismatches.load());
 }
 
 Association getAssociation(const QFileInfo& targetInfo)
