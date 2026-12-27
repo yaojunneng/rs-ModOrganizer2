@@ -792,3 +792,11 @@
 - 测量（带临时日志）：`firstPaint 35.804` → 环境变量判断为 true → 0ms 定时器直到 `35.884` 才触发（+80ms 事件循环延后）→ `prebuildVfsMapping()` 内的 `fileMapping()` 阻塞到 `36.068`（+184ms，直到 rust refresher `35.998` / refresh 结束 `36.000` 才返回）→ `Updating VFS mappings... 36.069` → 完成 `36.631`。对比正常路径（refresh 结束后 50ms 定时器：vfsStart ≈ +50–80ms、完成 ≈ 36.58s），**没有任何提前，反而把主线程首帧后阻塞约 184ms**。原因：`fileMapping()` 访问 profile/ModInfo 状态时与进行中的目录刷新共享锁，被刷新阻塞。
 - 结论：VFS 预建不能在目录刷新完成前启动；已全部回退（`mainwindow.cpp` 恢复为 mo2-mod `4c17694` 版本并 touch 强制重编，确认新 exe 不含 `MO2_VFS_EARLY` 字符串；探针 `185408 files, 0 bad lines, refresh 327ms, prebuild 537ms`）。
 - 状态：无代码提交；zip56（149,065,212 B，mo2core `b01b303`）保持有效；清理：日志 → `install_logs_final16`，qtprobe → `qtprobe_vfs_early`，`mod_meta_cache.dat` 归 `cache_backup`。后续若要压缩“启动→Launch 就绪”，只剩 VFS 预建内部（usvfs 共享内存树 537–575ms；历史尝试并行插入/父节点缓存均无收益）或进一步降低刷新耗时。
+
+### 阶段 6 更新 55：VFS 空闲预建的触发延迟 50ms → 0ms（refreshEnd→vfsStart 间隔 70–85 → 55–59ms）（2026-12-27 中午）
+
+- 背景：更新 54 已证明 VFS 预建不能提前到目录刷新完成之前（`fileMapping()` 会被刷新锁阻塞）。刷新完成后，`directoryStructureReady` 触发 VFS 预建仍固定等 50ms 定时器；这段时间没有依赖，纯属延后 Launch 就绪。
+- 改动（mo2-mod `00a166b`，`mainwindow.cpp` +5/-1）：把 `QTimer::singleShot(50, ...)` 改为 `QTimer::singleShot(0, ...)`；`singleShot(0)` 在事件循环中触发，仍排在 `directoryStructureReady` 其余直连槽（ESP/BSA 列表刷新、列表重填）之后，不改变既有顺序。
+- 实测（V3test 探针 3 轮）：`refreshEnd → vfsStart` 间隔 **58 / 59 / 55ms**（改前同类日志 70–85ms），即 VFS 预建开始提前约 15–25ms；`vfsStart=769/647/630ms`、`vfsEnd=1351/1238/1218ms`（负载波动，首帧 523/379/375ms），`onDirectoryRefreshed` 正常、`bad=0`。
+- zip 重打（12:59:51，142.5 MB，149,065,337 B；含 `00a166b` 版 `ModOrganizer.exe` 与 `b01b303` 版 `mo2core.dll`）：`test_zip57` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.75s / 热启动 0.44s。
+- 提交：mo2-mod `00a166b`；workspace 同步本报告。清理：`qtprobe` → `qtprobe_vfs0`，日志 → `install_logs_final17`，`test_zip56.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档，`ziptest57` 与 `dist\_old_staging_v6_125939` 入回收站。
