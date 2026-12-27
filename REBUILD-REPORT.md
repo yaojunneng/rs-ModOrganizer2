@@ -775,3 +775,12 @@
 - 实验：按 BSA 头部 fileCount 降序做 LPT 调度（预读 239 个头约 24 字节），3 轮探针 `steal+bsa` 71.1 / 72.0 / 75.8ms（改前 68.8ms），**无改善**，已回退。判断实际瓶颈为并行插入的共享目录锁竞争/归档元数据随机读取，而非作业调度。
 - 结论：BSA 解析只占总 CPU 约 1/3（82ms vs 插入 167ms），用 Rust 重写解析器收益有限且需严格兼容 BSA 语义/风险高，不纳入下一步。剩余刷新慢点主要是 C++ 目录树插入（loose `lines` ~100–115ms 与 BSA 插入 ~167ms CPU）与 Rust walk ~70ms。
 - 收尾校验：回退后重编 organizer 探针 `185408 files, 0 bad lines, DirectoryRefresher::refresh() 341ms`；构建源码与 mo2-mod `4c17694` 逐文件哈希一致；`mo2core` 仍为 `f743fa9`；zip55（149,066,754 B）保持有效无需重打。清理：`qtprobe` → archive `qtprobe_bsa_probe`，日志 → `install_logs_final14`，`mod_meta_cache.dat` 归 `cache_backup`。
+
+### 阶段 6 更新 53：Rust mo2core 将 cleanStructure 排除前移到 merge 插入（clean_ms 3.6–6.1 → 0）（2026-12-27 中午）
+
+- 背景：`build_tree()` 在 merge 之后单独扫描 8 个分片共约 18.5 万个 map key，过滤 `meta.ini` / `readme.txt` / `fomod/` 前缀（clean_ms 3.6–6.1ms，实测 T 行与 trace）。
+- 改动（rust-mo2 `b01b303`，`src/scan.rs` +10/-23）：在 `merge_bucket` 的 Vacant 分支插入前直接跳过 `meta.ini`、`readme.txt` 与 `starts_with("fomod/")` 的键（与 `DirectoryRefresher::cleanStructure` 语义一致：仅根级这些条目）；删除独立 `clean_structure()` 扫描，`Timing.clean_ms` 记为 0（`total_ms` 相应减少）。
+- 正确性：`cargo test --release` 4/4；V3 518-origin manifest：文本报告正文 SHA256 仍为 `0E4018D7…3505`，ctypes 导出的 binary 13,815,160 B SHA256 仍为 `B40AA6EB89899670A56BD591E4898174925AF788D8F91BCDCDA64748FAB8F400`；应用内探针 2 轮 `185408 files ... 0 bad lines`、binary 14,934,682 B、无错误；CLI VFS `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。
+- 实测：CLI `T` 行 3 轮 `clean_ms=0.000`，`add_ms 93.9 / 93.8 / 91.3`、`total_ms 95.5 / 95.2 / 92.7ms`；应用内 `MO2CORE_TRACE_FILE` 2 轮：`binary export total 115.3 / 119.2ms`（build_tree 100.3 / 103.5，walk 65.4 / 68.0，merge 31.7 / 32.2，serialize 5.8 / 6.1，drop 9.2 / 9.6）；探针 `scan 116.0 / 120.1ms`、`tree 101.2 / 98.8ms`、`steal+bsa 70.3 / 72.8ms`、`refresh 451 / 324ms`（第 1 轮 refresh 含负载毛刺，rust 内部合计 287.5 / 291.7ms）。
+- zip 重打（12:49:44，142.5 MB，149,065,212 B；含 `b01b303` 版 `mo2core.dll` 349,184 B）：`test_zip56` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.55s。
+- 提交：rust-mo2 `b01b303`；workspace 同步本报告。清理：`qtprobe` 归档 `qtprobe_rust_skipclean`；日志归档 `install_logs_final15`；`test_zip55.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest56`、`dist\_old_staging_v6_124927`、`rust-mo2/target` 入回收站。
