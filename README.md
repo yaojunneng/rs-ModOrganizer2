@@ -82,6 +82,7 @@
 | `MO2_RUST_REFRESHER=0` | 强制回退原 C++ 目录刷新（缺省或为 1 时优先 Rust 后端，`mo2core.dll` 缺失/失败自动回退） |
 | `MO2_NO_PYPREINIT` | 关闭 Python 提前初始化（回退为 Python Proxy 加载时在主线程初始化） |
 | `MO2_NO_CLRWARM` | 关闭 C# Fomod 插件 CLR 后台预热 |
+| `MO2_NO_BACKGROUND_ON_RUN`（或 `MO2_BACKGROUND_ON_RUN=0`） | 关闭实验性“启动游戏后 MO2 退居后台”模式（默认开启：主窗口最小化、进程降为 Below Normal、修剪工作集，游戏退出后恢复） |
 | `MO2_NO_FONTWARM` / `MO2_NO_MIMEWARM` / `MO2_NO_SPLASH_WARM` | 关闭对应的后台预热线程（调试用） |
 | `MO2_EVENTPROF` | 开启 `show()` 期间按事件类型的耗时统计日志（诊断用） |
 | `MO2_VFS_PREBUILD_TEST_MS` | CLI 测试钩子：`beforeRun` 先触发 VFS 预建并等待指定毫秒，用于验证复用校验路径 |
@@ -120,6 +121,7 @@ powershell -File scripts\test\run_vfstest.ps1        # CLI VFS 重定向验证�
 - **VFS（USVFS）**：目录树构建改为批量枚举 + 按请求顺序插入（保持覆盖语义）；节点数据移动构造、节点名只存一份、相对句柄枚举；128-bit 内容签名（只哈希请求根 + 条目名/父槽/标志，校验与构建签名一致）；仅哈希枚举校验路径（栈缓冲 UTF-16→UTF-8，不分配字符串）；树修改代次递增（任何增删/扩容都会使缓存失效）。空闲时在后台预建映射，Launch 时 57–59ms 校验复用，内容变化则完整重建。
 - **启动/插件**：`splash.png` 在 `QApplication` 构造前由 worker 通过纯 COM/WIC 提前解码（不碰 Qt API，避免 Qt 初始化竞态），`setup()` 立即显示轻量 QLabel splash；Python 代理预初始化在 settings 读取前于 worker 完成解释器+导入；C# Fomod 插件 CLR 后台预热；PyQt6/Python 插件延迟导入；`MainWindow` 构造到首帧期间主线程临时 `ABOVE_NORMAL`；`QPluginLoader` 静态插件的 NXM handler 注册延后；WebEngine/诊断/版本检查延后或按需创建。
 - **首帧体验**：列宽冻结为占位宽度，首帧绘制后计算精确列宽；`directoryStructureReady` 立即在后台预热 778 个 mod 的冲突标志（列宽校准 74ms → 10–11ms）；字体/MIME/meta 缓存后台预热；减少 `show()` 内布局/尺寸计算。
+- **后台驻留（实验性，默认开启）**：启动游戏后像现代启动器一样把 MO2 主窗口最小化到后台（不占前台）、进程优先级降为 `BELOW_NORMAL` 并修剪工作集内存，游戏退出后恢复窗口与优先级；仅 GUI 启动生效，日志输出 `background run mode:` / `restored window and priority`；`MO2_NO_BACKGROUND_ON_RUN=1` 可关闭。
 
 ## 已知限制与未验证项
 

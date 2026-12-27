@@ -889,3 +889,14 @@
 - 验证：重建 `usvfs_x64.dll`（`build_usvfs2.bat`，SHA256 `3BDA735CDF8EADDA575CAE676D1B459B6A6617A63E8FFE0DFA13B85F5CDBEB60`）；新增跨进程目录枚举探针 `dirprobe.exe`（通过 `-p V3test run` 注入）：`Data\scripts\*.pex` 枚举 1451 个文件、直连 `NtQueryDirectoryFileEx` 正常返回，`OPEN_OK` 字节一致；`run_vfstest.ps1` 通过，预建 578 ms、复用校验 59 ms。VFS 映射（CLI）约 642 ms（比原 545–580 ms 增加约 60ms，为跨进程安全拷贝节点名的代价）。
 - 便携包与本地：重打包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B，SHA256 `936F87E3749600FDCF442453923C98EECBDF097042595BB89C3CF721AA8E51F4`）；全新解压两轮启动 alive=True、`bad_lines=0`（冷 1.85 s / 热 0.53 s）；本地 `E:\MO2-Rust-Portable` 已仅替换 `usvfs_x64.dll`（坏 DLL 归档到 `E:\Modding\_archive\MO2-Rust-Portable-beta1-broken-usvfs-20261227`），配置与数据未动。
 - 发行：将 beta.1 标注为已废弃并发布修复版 `v2.5.2-rs-beta.2`（tag 与资产见 GitHub Release）。
+
+### 阶段 6 更新 64：实验性“启动游戏后 MO2 退居后台”模式（2026-12-27 下午）
+
+- 需求：类似现代游戏启动器，启动游戏后 MO2 不再占前台，挂在后台并略微降低内存/CPU 占用。
+- 实现（`components/organizer/src/processrunner.cpp`）：新增 `BackgroundLauncherGuard`；在 `ProcessRunner::postRun()` 的等待段（`withLock` 锁会话已建立之后、进入 `waitForProcess` 之前）调用 `enter()`：
+  - 记录主窗口是否最小化/最大化与 `GetPriorityClass`；`showMinimized()` 最小化到后台；
+  - 进程优先级设为 `BELOW_NORMAL_PRIORITY_CLASS`，并调用 `SetProcessWorkingSetSize(-1,-1)` 修剪工作集；
+  - 等待结束（析构）时恢复原优先级，若窗口仍为最小化则按原状态 `showMaximized()/showNormal()` + `raise()/activateWindow()`；
+  - 默认开启；`MO2_NO_BACKGROUND_ON_RUN=1` 或 `MO2_BACKGROUND_ON_RUN=0` 关闭；仅 GUI 主窗口可见时生效（CLI 无窗口不触发）；日志输出 `background run mode: minimized=..., priority ... -> below normal, working set trimmed` / `background run mode: restored window and priority`。
+- 进度条说明：用户澄清只需要“心安”的进度提示、不要求恢复逐条映射；临时修改（恢复原版逐条 `QProgressDialog`、移除预建/缓存）已全部 `git restore` 回退，保留批处理/后台预建/签名复用与 >2048 映射时的进度框。
+- 验证：`dep_build.ps1 -Dep modorganizer` 构建 `DEP_OK`；GUI 启动探针正常（MainWindow setup 122ms、rust refresher 185408 files 0 bad lines）；CLI VFS 回归 `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`（VFS mapping 633ms）；本地 `E:\MO2-Rust-Portable\ModOrganizer.exe` 已更新为含此功能的构建（SHA256 `AA99D7E28085E8C859253E407D5B863BDAC8ED50049EA981EBA01EEE3411AED2`）。该模式尚未做 GUI 自动化点击 Run 的端到端验证，需用户实测启动 SKSE 时观察 MO2 是否最小化、游戏退出后恢复。
