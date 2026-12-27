@@ -528,3 +528,12 @@
 - 交付卫生：测试生成的 `mod_meta_cache.dat` 等已移出 `install\bin` 到 `qtprobe\cache_backup`，不进入 zip；运行时首次启动自动生成。
 - zip 重打（08:49:59，142.1 MB，149,046,386 B）：`test_zip33` 全新解压两轮 `bad_lines=0`，`titleAt` 2.00s（首次冷启动）/ 0.65s（热）。
 - 提交：mo2-mod `16a6c19`；workspace 报告同步。
+
+### 阶段 6 更新 31：meta 缓存后台预加载与插件加载并行（2026-12-27 清晨）
+
+- 把 `mod_meta_cache.dat` 的读取/反序列化从 `updateFromDisc` 主线程移到后台线程：`MOApplication::setup()` 读完设置即 `startMetaIniCacheLoad(QFileInfo(settings.paths().mods()).absolutePath())`，与插件加载（~125ms）并行；`updateFromDisc` 在启动预读线程前用 `ensureMetaIniCacheLoaded` join，`~MOApplication` 兜底 `waitMetaIniCacheLoad()` 防止提前退出时残留可 join 线程。
+- 改动（mo2-mod `91d89a3`，`modinforegular.h/.cpp` + `modinfo.cpp` + `moapplication.cpp`，+63/-2 行）；缓存 v2 内容不变（`meta.ini` 原始字节 + archive 列表 + mod 目录 mtime 校验），冷启动首次仍会写缓存。
+- 实测（V3test 暖缓存）：`updateFromDisc create` **50–54ms**（个别负载抖动 93ms），`OrganizerCore setup` **64–77ms**（此前 71–75ms 基准）；冷启动首轮 `create 66ms / setup 85ms`，缓存生成 1,345,779 B 后次轮 `create 52ms / setup 74ms`；列宽基线不变、`error_lines=0`。
+- 交付卫生：测试生成的 `mod_meta_cache*` 已移出 `install\bin` 到 `qtprobe\cache_backup`，不进入 zip。
+- zip 重打（08:54:09，142.1 MB，149,046,828 B）：`test_zip34` 全新解压两轮 `bad_lines=0`，`titleAt` 2.00s（首次冷启动）/ **0.54s**（热）。
+- 提交：mo2-mod `91d89a3`；workspace 报告同步。
