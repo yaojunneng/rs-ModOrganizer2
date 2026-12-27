@@ -16,9 +16,9 @@
 
 ## 多语言与主题
 
-- **主题**：完整保留上游 12 套 QSS（`dark`、`dracula`、`Night Eyes`、`Parchment v1.1 by Bob`、`skyrim`、`vs15 Dark*` 系列）+ 3 个资源目录 + Qt 内置风格；设置 → Theme 自动发现，Rust 内核不涉及样式。
-- **多语言机制**：Qt `QTranslator` + 设置 → General → Language 自动扫描 `translations/organizer_<lang>.qm` 并按同名语言码加载插件 `.qm`；Rust 内核输出纯数据，不涉及文本本地化。
-- **翻译资产状态**：当前构建根/便携版 `translations/` 仅含 19 个 33 字节空 `_en.qm`。从官方 2.5.2 便携包取得 `translations/` 后，用 `scripts/package/install_i18n_themes.ps1 -SourceDir <解压目录> -BuildRoot <构建根> -LocalRoot <便携版> -Apply` 校验 QM 魔数并导入各语言与缺失主题（不改 `ModOrganizer.ini`）。
+- **主题**：已从官方 2.5.2 发行包补齐至 **23 套 QSS**（含 `1809 Dark Mode`、`Paper Automata/Dark/Light/White Mono/Black Mono`、`Transparent-Style-*` 与原有 12 套）+ 完整图标资源目录 + Qt 内置风格；设置 → Theme 自动发现，Rust 内核不涉及样式。
+- **多语言**：已从官方 2.5.2 发行包导入 **663 个非空 `.qm`（35 种语言码，含 `organizer_zh_CN.qm` 274,567 B、`organizer_zh_TW.qm` 261,258 B）**；Qt `QTranslator` + 设置 → General → Language 自动扫描 `translations/organizer_<lang>.qm` 并按同名语言码加载插件 `.qm`。构建根实测 `language=zh_CN` 日志 `loaded language zh-Hans-CN`，`style=Paper Dark.qss` 启动正常。
+- **复现导入**：`scripts/package/install_i18n_themes.ps1 -SourceDir <官方 2.5.2 解压目录> -BuildRoot <构建根> -LocalRoot <便携版> -Apply` 校验 QM 魔数并增量导入，不改 `ModOrganizer.ini`。
 
 ## 仓库结构
 
