@@ -752,3 +752,17 @@
 - 实测（应用内 `MO2CORE_TRACE_FILE` 3 轮）：**serialize 5.8 / 5.9 / 7.6 ms**（改前 12.5–13.2ms，省约 6–7ms）；drop 11.3 / 10.8 / 12.9ms；binary export total 181.7 / 126.9 / 148.3ms（第 1 轮出现 build_tree 164.6ms 的负载毛刺，其余 walk 68–75ms、merge 34–43ms）；探针 `scan 182.4 / 127.7 / 149.1ms`、`DirectoryRefresher::refresh()` 422 / 339 / 366ms（负载波动大，仅记录）。
 - zip 重打（12:37:34，142.5 MB，149,065,861 B；含并行序列化版 `mo2core.dll` 351,232 B）：`test_zip54` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.72s / 热启动 0.54s。
 - 提交：rust-mo2 `e260023`；workspace 同步本报告。清理：`qtprobe` 归 archive `qtprobe_rust_parserialize`（含 binary 对照 base/new、报告、trace）；日志归档 `install_logs_final12`；`test_zip53.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest54`、`dist\_old_staging_v6_123723`、`rust-mo2/target` 入回收站。
+
+### 阶段 6 更新 51：Rust mo2core walk 内联原始文件名（walk 74.4 → 71.7ms，merge 29.0 → 25.4ms）（2026-12-27 中午）
+
+- 背景：`walk` 阶段原为每个文件生成两条完整路径 `String`（`lc` 小写路径 + `disp` 原始大小写完整路径，约 37 万次堆分配）；merge 只用 `disp` 取文件名大小写后即丢弃，且丢弃发生在并行 merge 内部。
+- 改动（rust-mo2 `f743fa9`，`src/scan.rs` +71/-26）：
+  - 新增 `DispName`：短文件名（≤22 字节）内联在 `RawEntry` 内（`len + [u8;22]` 小缓冲），长名回退 `Heap(String)`。
+  - 文件条目 `RawEntry.disp` 只存原始文件名（不再存完整路径），目录条目仍存完整原始路径（数量少）；`walk` 的 NT 快速路径直接从 UTF-16 单元填内联缓冲；std 回退 walker 同步适配。
+  - `append_display()` 改为接收文件名，路径拼装仍按原规则（目录大小写取全局 `dir_disp`，文件名取首个提供该文件的来源）；merge 不再为每个文件释放/分配完整显示路径字符串。
+- 正确性：`cargo test --release` 4/4；V3 518-origin 测试 manifest：文本报告正文 SHA256 不变（`0E4018D7…3505`），ctypes 导出的 binary 13,815,160 B SHA256 不变（`B40AA6EB89899670A56BD591E4898174925AF788D8F91BCDCDA64748FAB8F400`）；应用内 V3test 探针 3 轮 `185408 files ... 0 bad lines`、binary 14,934,682 B 不变、无错误；CLI VFS `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。
+- 实测：
+  - CLI 交替 A/B（对照 `e260023`，4 组干净样本）：**walk 均值 74.4 → 71.7ms**（76.9/75.8/72.9/72.0 → 72.1/76.7/67.8/70.3）；**merge 均值 29.0 → 25.4ms**（27.5/30.8/28.6/28.9 → 24.5/27.2/25.7/24.3，其中 parallel 11.5→9.3ms、serial 15.4→14.4ms）；合计约 −6.3ms。（另有一轮出现 146ms walk 的系统负载毛刺，未计入。）
+  - 应用内 `MO2CORE_TRACE_FILE` 3 轮：binary export total **122.6 / 150.7 / 124.6ms**（build_tree 107.9/132.4/107.8，serialize 6.0/7.2/7.2，drop 8.7/11.2/9.6）；walk 66.2 / 70.8 / 69.4ms；merge 35.6 / 46.4 / 28.8ms；探针 `scan 123.3 / 151.4 / 125.3ms`、`DirectoryRefresher::refresh()` 369 / 374 / 369ms、`steal+bsa` 75–83ms。
+- zip 重打（12:41:18，142.5 MB，149,066,754 B；含 `f743fa9` 版 `mo2core.dll` 352,768 B）：`test_zip55` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.76s / 热启动 0.54s。
+- 提交：rust-mo2 `f743fa9`（更新 48–50 依次为 `fffa00d`/`a8e60f7`/`e260023`）；workspace 同步本报告。清理：`qtprobe` 归档 `qtprobe_rust_dispname`；日志归档 `install_logs_final13`；`test_zip54.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest55`、`dist\_old_staging_v6_124107`、`rust-mo2/target` 入回收站；临时 `oldrust3` worktree 移除。
