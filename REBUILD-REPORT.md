@@ -479,3 +479,12 @@
 - 其他试验（已回退）：把 fileTree 预取线程块提前到 meta 预读之前并行启动（`create` 65–80ms vs 原 65–79ms，无收益，CPU 争用抵消重叠）；`treeWorkers` 6/8/12 无收益；`preReadMeta` 跳过缺失 meta.ini 只能省约 1–3ms，自定义 INI 解析器评估后因 QSettings 转义/数组/`@Variant` 复杂度过高未采用。
 - zip 重打（08:03:32，142.1 MB，149,029,909 B）：`test_zip29` 全新解压两轮 `bad_lines=0`，`titleAt` 1.96s（首次冷启动）/ **0.54s**（热）。
 - 提交：mo2-mod `45ec4af`；workspace 报告同步。
+
+### 阶段 6 更新 26：fileTree 预取线程 4 → 8（2026-12-27 清晨）
+
+- 细分（临时日志，已移除）：`pre ~38–42ms, createFrom 16–17ms, treeJoin 10.6–12ms`（4 线程）——VersionInfo 预解析后主线程 `createFrom` 只剩 ~16ms，树预取尾部成为 create 阶段瓶颈。
+- 改动（mo2-mod `2db0072`，`modinfo.cpp`，将 `treeWorkers` 上限 4 → 8）：实测 4 线程 `pre 38–42 / createFrom 16–17 / treeJoin 11ms`，8 线程 `pre 39–42 / createFrom 20–23 / treeJoin 1.3–3.7ms`（主线程被争用慢约 5ms，但尾部等待省约 9ms，净省 4–6ms）：
+  - `updateFromDisc parts: create` 4 线程 68–72ms → 8 线程 **62–68ms**；`ModInfo::updateFromDisc()` 75–77 → **70–76ms**；`OrganizerCore setup` 88–91 → **83–93ms**；列宽基线不变，`error_lines=0`。
+- 其他试验（均已回退/仅诊断）：pre-read 工作线程从设置值 10 提到硬件线程 12（`pre 38–46ms` 无收益，QSettings/IO 已饱和）；跳过无 meta.ini 的 119 个 mod 的 QSettings（`pre 38–44ms` 无收益，额外 stat 抵消）；把树预取提前到 meta 预读前并行启动（create 65–80ms 无收益）；自定义 INI 解析器因 `@Variant` 颜色占 469/659 文件且转义/数组复杂未做。
+- zip 重打（08:14:23，142.1 MB，149,029,667 B）：`test_zip30` 全新解压两轮 `bad_lines=0`，冷启动 1.99s，直接复测热启动三轮 **0.57 / 0.58 / 0.60s**（脚本内第二轮 0.66s 属负载波动）。
+- 提交：mo2-mod `2db0072`；workspace 报告同步。
