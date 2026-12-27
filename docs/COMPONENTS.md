@@ -8,7 +8,7 @@
 |---|---|---|---|
 | `components/organizer/` | https://github.com/ModOrganizer2/modorganizer （v2.5.2） | MO2 2.5.2 源码快照 + 本项目改动 | 集成 Rust 刷新、启动/UI 优化、VFS 连接器 |
 | `rust/mo2core/` | 本项目原创 crate | 无上游 | `mo2core.dll` + CLI + 合成测试 |
-| `components/usvfs/` | https://github.com/ModOrganizer2/usvfs | 上游快照（含 asmjit/spdlog/udis86 源码） | 批量建树 / 签名校验 / 树代次 |
+| `components/usvfs/` | https://github.com/ModOrganizer2/usvfs | 上游 `9f7fd96`（含 asmjit/spdlog/udis86 源码） | 批量建树 / 签名校验 / 树代次 |
 | `components/plugins/plugin_python/` | https://github.com/ModOrganizer2/modorganizer-plugin_python | 上游 `e11d5ec` | `mo2PythonPreinitStart` 提前初始化 |
 | `components/plugins/installer_fomod_csharp/` | https://github.com/ModOrganizer2/modorganizer-installer_fomod_csharp | 上游 `4928105` | `mo2WarmClr` CLR 预热导出 |
 | `components/plugins/preview_dds/` | https://github.com/ModOrganizer2/modorganizer-preview_dds | 上游 `028af7e` | 轻量壳 `DDSPreview.py` + 延迟实现 `data/DDSPreviewImpl.py` |
