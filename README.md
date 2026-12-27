@@ -14,6 +14,12 @@
 - **`v2.5.2-rs-beta.3`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.3) · [发行说明](docs/releases/v2.5.2-rs-beta.3.md) —— 已知问题：实验性“轻量后台驻留”会在部分启动中导致游戏加载期崩溃（`NiSourceTexture` 纯虚调用），请勿使用，改用 beta.2。
 - **`v2.5.2-rs-beta.1`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 已知问题：游戏内 SKSE/SkyrimSE 枚举目录会崩溃，请勿使用，改用 beta.2。
 
+## 多语言与主题
+
+- **主题**：完整保留上游 12 套 QSS（`dark`、`dracula`、`Night Eyes`、`Parchment v1.1 by Bob`、`skyrim`、`vs15 Dark*` 系列）+ 3 个资源目录 + Qt 内置风格；设置 → Theme 自动发现，Rust 内核不涉及样式。
+- **多语言机制**：Qt `QTranslator` + 设置 → General → Language 自动扫描 `translations/organizer_<lang>.qm` 并按同名语言码加载插件 `.qm`；Rust 内核输出纯数据，不涉及文本本地化。
+- **翻译资产状态**：当前构建根/便携版 `translations/` 仅含 19 个 33 字节空 `_en.qm`。从官方 2.5.2 便携包取得 `translations/` 后，用 `scripts/package/install_i18n_themes.ps1 -SourceDir <解压目录> -BuildRoot <构建根> -LocalRoot <便携版> -Apply` 校验 QM 魔数并导入各语言与缺失主题（不改 `ModOrganizer.ini`）。
+
 ## 仓库结构
 
 ```
