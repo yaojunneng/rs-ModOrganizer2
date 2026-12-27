@@ -871,3 +871,11 @@
   - 重写 `README.md`、`docs/BUILD.md`、`docs/ARCHITECTURE.md` 的目录树、路径、快速命令与说明；`.gitignore` 移除 `!tools/**`、增加 `!overrides/**`。
 - 验证：全部 `.ps1` 通过 PowerShell 语法解析；未设 `MO2_BUILD_ROOT` 时 `dep_build.ps1` / `rebuild_zip3.ps1` / `probe_startup.ps1` 均按预期报错退出码 2；文档/脚本内已无旧路径残留；未重新执行完整构建与打包（脚本逻辑与整理前一致，仅路径改为参数/环境变量，构建根产物与交付 zip 未变动）。
 - 复核修正：`build_vfstest.bat` 支持 `MO2_VFSTEST_SRC`（默认 `<BuildRoot>\qtprobe\vfstest.cpp`，探针源码为本地文件不随仓库分发）；`make_portable3.ps1` 默认 `-GamePath` 与便携 README 对齐回 `E:\SteamLibrary\steamapps\common\Skyrim Special Edition`；`components/organizer/src/directoryrefresher.cpp` 注释中的旧 crate 路径同步为 `rust/mo2core`；用 `-BuildRoot E:\Modding\projects\mo2-rust-rebuild` 实跑 `scripts\test\probe_startup.ps1` 通过（正常输出 settings/plugins/updateFromDisc/rust refresher 185408 files ... 0 bad lines 等日志行）。
+
+### 阶段 6 更新 62：首个测试版本发行（v2.5.2-rs-beta.1）（2026-12-27 下午）
+
+- 发行：GitHub 预发行（Pre-release）`v2.5.2-rs-beta.1`，标题「v2.5.2-rs-beta.1 — MO2 2.5.2 Rust 加速版 · 首个测试版」；发布页 https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1 。
+- 仓库侧：新增发行说明 `docs/releases/v2.5.2-rs-beta.1.md`、README 增加“发行版本”入口（提交 `7f43d9e`）；在该提交打附注标签 `v2.5.2-rs-beta.1`（tag 对象 `f0ee913`）并推送。
+- 资产：`MO2-2.5.2-Rust-Portable.zip`，149,066,356 B（asset id 950573158）；上传后 GitHub 计算的 digest `sha256:370a079b779bea3e5910b506107c3e8533538e98a98efbc647c0fb9968169bc8` 与本地一致；下载链接 HEAD 返回 200，Content-Length 一致。
+- 发布方式：本机无 `gh` CLI，使用已缓存的 GitHub HTTPS 凭据调用 REST API（`POST /releases` + `POST uploads.github.com/.../assets`）创建 release 并上传；API 校验 `draft=False`、`prerelease=True`、资产 `state=uploaded`。
+- 说明：资产为更新 58/59 验证过的便携包（`ModOrganizer.exe` `58eb010`、`mo2core.dll` `b01b303`、`installer_fomod_csharp.dll` `6b3d9f0`、`usvfs_x64.dll` `a20d0a8`），与当前 main 源码仅差注释/目录布局/文档，无行为差异；未重新打包。
