@@ -725,3 +725,18 @@
   - 应用内本轮 V3test 探针：`scan 139.1 / 171.0 / 168.2ms`（改前同环境基线 160–222ms，负载波动大，未严格隔离）；serialize 10.6–19.4ms、drop 14.4–18.8ms 与基线 11.3 / 16.1ms 相当（处于噪声内）；`DirectoryRefresher::refresh()` 384–400ms。
 - zip 重打（12:28:57，142.5 MB，149,063,438 B；新 `mo2core.dll` 343,552 B，`ModOrganizer.exe` 12:22:50 为更新 47 的 UI 提权版）：`test_zip52` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 7.39s（新 `mo2core.dll` Defender 扫描）/ 热启动 0.54s。
 - 提交：rust-mo2 `fffa00d`；mo2-mod `4c17694`（更新 47）；workspace 同步本报告。清理：临时 `oldrust` git worktree 移除、`rust-mo2/target` 入回收站；`qtprobe` 报告/trace/脚本归档 `qtprobe_rust_merge`；日志归档 `install_logs_final10`；`test_zip51.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest52`、`dist\_old_staging_v6_122845` 入回收站。
+
+### 阶段 6 更新 49：Rust mo2core 显示路径改用分片字节 arena（parallel merge −2ms，binary drop 16.1 → ~11ms）（2026-12-27 中午）
+
+- 背景：更新 48 把 origins 改为内联 primary + 懒分配 alts 后，Rust merge 阶段仍有每文件一次显示路径 `String` 分配（约 185k 次），并在 binary export 完成后的 drop 阶段逐条释放。改前 trace：`drop 16.1ms`、CLI parallel merge 12.4–13.3ms。
+- 改动（rust-mo2 `a8e60f7`，`src/scan.rs` +89/-56）：
+  - 新增 `FileShard { files, arena: Vec<u8> }`；`FileNode` 的显示路径改为 `disp_off/disp_len`（相对本分片 arena 的偏移/长度），移除 `disp: String`。
+  - `merge_bucket` 用 `append_display()` 直接把父目录显示名 + '/' + 文件名写入 arena（不再构造中间 String）；仍按原规则：目录大小写取全局 `dir_disp`（首个来源），文件名大小写取首个提供该文件的来源，缺失父目录时回退原始 disp。
+  - `run_scan_binary` 直接从 arena 拷贝路径字节（输出布局不变）；`run_scan` 用 `shard.disp_str(node)` 生成 F 行；`clean_structure`/`compute_conflicts`/分片排序与并行 drop 适配 `FileShard`（drop 时 arena 整块随分片释放）。
+- 正确性：`cargo test --release` 4/4；V3 518-origin manifest 报告正文 SHA256 仍为 `0E4018D7…3505`（与改前一致）；应用内 V3test 探针 `185408 files ... 0 bad lines`、binary 输出字节数 14,934,682 不变、无 `bad binary/truncated/empty tree`；CLI VFS `OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31`、`MO2_EXIT=0`。
+- 实测：
+  - CLI 交替 A/B（对照 `fffa00d`，同 manifest、16 线程、同机交替）：**parallel merge 12.4 / 13.3 → 10.2 / 11.0 ms**，merge 总计 28.6 / 30.1 → 26.5 / 27.9 ms；serial 14.7 / 15.1 vs 14.2 / 14.6 ms（噪声内）；walk 不变（69–80ms）。
+  - 应用内 `MO2CORE_TRACE_FILE`（3 轮）：**drop 10.7 / 12.2 / 11.3 ms**（改前 16.1ms，更新 48 时 14.4–18.8ms）；binary export total 147.1 / 146.0 / 159.6ms（改前 159.4ms，负载噪声大，仅记录）；serialize 12.5–13.2ms；探针 `scan 146.6–160.5ms`、`DirectoryRefresher::refresh()` 360–414ms（噪声内）。
+- zip 重打（12:34:20，142.5 MB，149,063,855 B；含 arena 版 `mo2core.dll` 344,064 B）：`test_zip53` 全新解压两轮 `X_EXIT=0`、`alive=True`、`bad_lines=0`，冷启动 1.73s / 热启动 0.65s。
+- 提交：rust-mo2 `a8e60f7`；workspace 同步本报告。清理：`qtprobe` 报告/trace/脚本归档 `qtprobe_rust_arena`；日志归档 `install_logs_final11`；`test_zip52.ps1`、旧 `old_MO2-*.zip`、`vfs_lookup_result.txt(.old)` 归档；`ziptest53`、`dist\_old_staging_v6_123409`、`rust-mo2/target` 入回收站；临时 `oldrust2` worktree 移除。
+- 下一步候选（按剩余耗时）：Rust walk ~70–80ms（每文件两条路径 `String` 分配）、C++ `lines` ~80ms 与 `finishRustTree` ~21ms、`steal+bsa` ~74ms（239 个 BSA / 13GB、0 个 BA2，如迁 Rust 解析需实现 BSA 目录读取并严格匹配 bsatk 语义，风险较高）、Rust serialize ~12ms。
