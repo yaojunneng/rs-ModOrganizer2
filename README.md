@@ -19,6 +19,7 @@
 - **主题**：已从官方 2.5.2 发行包补齐至 **23 套 QSS**（含 `1809 Dark Mode`、`Paper Automata/Dark/Light/White Mono/Black Mono`、`Transparent-Style-*` 与原有 12 套）+ 完整图标资源目录 + Qt 内置风格；设置 → Theme 自动发现，Rust 内核不涉及样式。
 - **多语言**：已从官方 2.5.2 发行包导入 **663 个非空 `.qm`（35 种语言码，含 `organizer_zh_CN.qm` 274,567 B、`organizer_zh_TW.qm` 261,258 B）**；Qt `QTranslator` + 设置 → General → Language 自动扫描 `translations/organizer_<lang>.qm` 并按同名语言码加载插件 `.qm`。构建根实测 `language=zh_CN` 日志 `loaded language zh-Hans-CN`，`style=Paper Dark.qss` 启动正常。
 - **复现导入**：`scripts/package/install_i18n_themes.ps1 -SourceDir <官方 2.5.2 解压目录> -BuildRoot <构建根> -LocalRoot <便携版> -Apply` 校验 QM 魔数并增量导入，不改 `ModOrganizer.ini`。
+- **自带插件**：`scripts/package/install_official_plugins.ps1` 从官方 2.5.2 只补缺、不覆盖本项目定制插件；默认补齐 `Omod Installer`、`Form 43 Plugin Checker`、`Script Extender Plugin Load Checker`、`Configurator` 等工具（共 22 个插件，`loadPlugins()` 140ms，0 错误）。14 个其它游戏 DLL 与 `basic_games`（+100 游戏、+172ms）默认跳过，加 `-AllGames` 可全量导入；3 个上游有 `sys.path` 缺陷的 FNIS Python 脚本（`FNISPatches/FNISTool/FNISToolReset.py`）默认排除，`check_fnis.dll` 保留。
 
 ## 仓库结构
 
