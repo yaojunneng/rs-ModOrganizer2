@@ -1,41 +1,43 @@
 {
-  "change_id": "plugin-basicgames-prewarm-20261230",
-  "date": "2026-12-30",
-  "risk_level": "L2",
-  "scope": "plugin_python preinit worker preloads basic_games package/games.* submodules and memoizes BasicGame.setup() store scans so main-thread reload + createPlugins is faster; plugin QObjects still instantiated on main thread",
-  "files": [
-    "components/plugins/plugin_python/src/runner/pythonrunner.cpp"
-  ],
-  "contract": {
-    "semantics": "Python interpreter config and postInitImports unchanged. On the existing preinit thread after postInitImports() (GIL still held on that thread, joined before proxy->load by PythonRunner::initialize), prewarmBasicGames() runs only for portable ModOrganizer.ini instances when basic_games exists and is not in [pluginBlacklist]; it pre-imports basic_games and its games/*.py modules and replaces BasicGame.setup with a closure restoring the already-computed store scan lists. PythonRunner::load still reloads basic_games and runs createPlugins() on the main thread, so all plugin objects and feature registrations happen on main thread. Non-fatal try/catch keeps interpreter initialization independent of prewarm success.",
-    "abi": [
-      "mo2PythonPreinitStart() (unchanged C ABI)"
-    ],
-    "rollback": "Set MO2_NO_BASICGAMES_PREWARM=1 to disable only this prewarm; MO2_NO_PYPREINIT=1 disables whole Python preinit as before."
-  },
-  "gates": {
-    "cargo_test": {
-      "exit_code": 0,
-      "evidence": "release_gate GATE 2 PASS: cargo test --release unit 4/4 + synthetic 4/4, 0 failed (see report)"
-    },
-    "diff_baseline": {
-      "exit_code": 0,
-      "evidence": "release_gate GATE 3 PASS: run_diff.ps1 DIFF_PASS (text FEA055EC..., binary 0662EC63..., 2026-12-30 data-attributed baselines)"
-    },
-    "compare": {
-      "exit_code": 0,
-      "evidence": "release_gate GATE 3 PASS: meta.ini 471 files mismatches=0; cmdline mismatches=0. Additional 6+6 A/B on V3test: loaded plugin unique name sets identical (off=97, on=97, only_off=0, only_on=0), 0 failed plugins."
-    },
-    "release_gate": {
-      "exit_code": 0,
-      "report": "docs/proofs/reports/release_gate_20261230_020134.txt",
-      "evidence": "GATE_AUTO_PASS 14/14 on 2026-12-30 (runner.dll sha 664F4DF5...). A/B 6+6: MO2_NO_BASICGAMES_PREWARM=1 loadPlugins median 231.5 ms (warm rounds 224-236 ms, median ~227) vs default prewarm on median 183.5 ms (175-186 ms); prewarm worker 91-102 ms overlapped startup."
-    }
-  },
-  "audit": {},
-  "known_risks": [
-    "L4-level real SKSE verification (release_gate MANUAL 2) for this new runner.dll still to be confirmed by user via 2-3 launches in local portable; new runner.dll deployed to local portable for that check.",
-    "Non-portable instances (no ModOrganizer.ini beside exe) or blacklisted basic_games skip prewarm automatically; prewarm exceptions are caught and logged as warnings without affecting interpreter init status."
-  ],
-  "verdict": "PENDING"
+    "change_id":  "plugin-basicgames-prewarm-20261230",
+    "date":  "2026-12-30",
+    "risk_level":  "L2",
+    "scope":  "plugin_python preinit worker preloads basic_games package/games.* submodules and memoizes BasicGame.setup() store scans so main-thread reload + createPlugins is faster; plugin QObjects still instantiated on main thread",
+    "files":  [
+                  "components/plugins/plugin_python/src/runner/pythonrunner.cpp"
+              ],
+    "contract":  {
+                     "semantics":  "Python interpreter config and postInitImports unchanged. On the existing preinit thread after postInitImports() (GIL still held on that thread, joined before proxy-\u003eload by PythonRunner::initialize), prewarmBasicGames() runs only for portable ModOrganizer.ini instances when basic_games exists and is not in [pluginBlacklist]; it pre-imports basic_games and its games/*.py modules and replaces BasicGame.setup with a closure restoring the already-computed store scan lists. PythonRunner::load still reloads basic_games and runs createPlugins() on the main thread, so all plugin objects and feature registrations happen on main thread. Non-fatal try/catch keeps interpreter initialization independent of prewarm success.",
+                     "abi":  [
+                                 "mo2PythonPreinitStart() (unchanged C ABI)"
+                             ],
+                     "rollback":  "Set MO2_NO_BASICGAMES_PREWARM=1 to disable only this prewarm; MO2_NO_PYPREINIT=1 disables whole Python preinit as before."
+                 },
+    "gates":  {
+                  "cargo_test":  {
+                                     "exit_code":  0,
+                                     "evidence":  "release_gate GATE 2 PASS: cargo test --release unit 4/4 + synthetic 4/4, 0 failed (see report)"
+                                 },
+                  "diff_baseline":  {
+                                        "exit_code":  0,
+                                        "evidence":  "release_gate GATE 3 PASS: run_diff.ps1 DIFF_PASS (text FEA055EC..., binary 0662EC63..., 2026-12-30 data-attributed baselines)"
+                                    },
+                  "compare":  {
+                                  "exit_code":  0,
+                                  "evidence":  "release_gate GATE 3 PASS: meta.ini 471 files mismatches=0; cmdline mismatches=0. Additional 6+6 A/B on V3test: loaded plugin unique name sets identical (off=97, on=97, only_off=0, only_on=0), 0 failed plugins."
+                              },
+                  "release_gate":  {
+                                       "exit_code":  0,
+                                       "report":  "docs/proofs/reports/release_gate_20261230_020134.txt",
+                                       "evidence":  "GATE_AUTO_PASS 14/14 on 2026-12-30 (runner.dll sha 664F4DF5...). A/B 6+6: MO2_NO_BASICGAMES_PREWARM=1 loadPlugins median 231.5 ms (warm rounds 224-236 ms, median ~227) vs default prewarm on median 183.5 ms (175-186 ms); prewarm worker 91-102 ms overlapped startup."
+                                   }
+              },
+    "audit":  {
+
+              },
+    "known_risks":  [
+                        "已实测通过（2026-12-30 02:05-02:07 用户本地便携实测）：日志出现 python preinit: basic_games prewarmed in 93 ms，Python 插件加载无错误，SKSE 游戏正常运行约 105 秒后正常退出（DumpDiver 记录 exit code 0x00000000 normal quit），无新增崩溃/卡死报告。",
+                        "Non-portable instances (no ModOrganizer.ini beside exe) or blacklisted basic_games skip prewarm automatically; prewarm exceptions are caught and logged as warnings without affecting interpreter init status."
+                    ],
+    "verdict":  "PENDING"
 }
