@@ -1,0 +1,9 @@
+SYNTAX_ERRORS=0
+REAL_RUN_1: exit=0 has_pass=True has_regex_error=False
+REAL_RUN_2: exit=0 has_pass=True has_regex_error=False
+CASE CLEAN: exit=0 expected=0 ok=True
+CASE MISMATCH_SUMMARY: exit=1 expected=1 ok=True
+CASE SAMPLE_MISMATCH_LINE: exit=1 expected=1 ok=True
+CASE CPP_MISMATCH_LINE: exit=1 expected=1 ok=True
+CASE NO_MODE2: exit=1 expected=1 ok=True
+MISSING_BUILDROOT_CASE: exit=2 out=ERROR: MO2_BUILD_ROOT is not set.
