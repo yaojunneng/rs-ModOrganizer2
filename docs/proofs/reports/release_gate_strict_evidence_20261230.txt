@@ -1,0 +1,6 @@
+SYNTAX_ERRORS=0
+ROUND_1: exit=0 pass=True report=E:\Modding\projects\mo2-rust-rebuild\diff\release_gate_20261230_024145.txt
+  gate4 lines: [PASS] probe_startup.ps1 :: [2026-12-29 18:42:10.643 I] rust refresher: 189450 files from 519 origins in 366.1 ms (scan 167.6 ms, tree 123.6 ms, steal+bsa 74.9 ms), 0 bad lines, 16 threads, mo2core 0.2.0 (MO2 2.5.2 directory-refresh port) | [PASS] probe_startup_cpp.ps1 :: [2026-12-29 18:42:20.428 D] timing: DirectoryRefresher::refresh() 361 ms
+ROUND_2: exit=0 pass=True report=E:\Modding\projects\mo2-rust-rebuild\diff\release_gate_20261230_024236.txt
+  gate4 lines: [PASS] probe_startup.ps1 :: [2026-12-29 18:43:01.548 I] rust refresher: 189450 files from 519 origins in 356.4 ms (scan 159.2 ms, tree 116.0 ms, steal+bsa 81.2 ms), 0 bad lines, 16 threads, mo2core 0.2.0 (MO2 2.5.2 directory-refresh port) | [PASS] probe_startup_cpp.ps1 :: [2026-12-29 18:43:11.321 D] timing: DirectoryRefresher::refresh() 364 ms
+PREDICATE_SELFTEST: missing_refresh_rejected=True nonzero_badlines_rejected=True good_accepted=True

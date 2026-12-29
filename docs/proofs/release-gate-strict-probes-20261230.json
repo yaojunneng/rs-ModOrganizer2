@@ -1,0 +1,36 @@
+{
+  "change_id": "release-gate-strict-probes-20261230",
+  "date": "2026-12-30",
+  "risk_level": "L0",
+  "scope": "strengthen release_gate.ps1 Gate 4 GUI probes to require completed refresh evidence (rust refresher 0 bad lines line for Rust probe; DirectoryRefresher::refresh line for C++ probe) instead of mere process start, and record actual refresh summary lines in gate report",
+  "files": [
+    "scripts/test/release_gate.ps1",
+    "docs/proofs/reports/release_gate_strict_evidence_20261230.txt",
+    "docs/proofs/reports/release_gate_strict_run1_20261230.txt",
+    "docs/proofs/reports/release_gate_strict_run2_20261230.txt",
+    "docs/proofs/release-gate-strict-probes-20261230.json"
+  ],
+  "contract": {
+    "semantics": "Gate 4 previously passed when output contained starting Mod Organizer and no bad-lines error pattern, even if MO2 crashed before refresh completed. Now Rust probe requires rust refresher:.*0 bad lines and C++ probe requires DirectoryRefresher::refresh. On PASS, report detail embeds the actual captured refresh summary line for self-auditing proofs.",
+    "abi": [],
+    "rollback": "git revert of this commit (restores weaker launch-only check; not recommended)"
+  },
+  "gates": {
+    "syntax_check": {
+      "exit_code": 0,
+      "report": "docs/proofs/reports/release_gate_strict_evidence_20261230.txt",
+      "evidence": "Parser.ParseFile on release_gate.ps1: SYNTAX_ERRORS=0"
+    },
+    "script_run": {
+      "exit_code": 0,
+      "report": "docs/proofs/reports/release_gate_strict_evidence_20261230.txt",
+      "evidence": "Two consecutive full release_gate.ps1 runs (20261230_024145 and 20261230_024236) both exit 0 GATE_AUTO_PASS with no self-pollution; both reports copied into docs/proofs/reports/ and referenced here. Predicate self-test: missing_refresh_rejected=True, nonzero_badlines_rejected=True, good_accepted=True. Also AST/line regex audit over scripts/ found 26 single-quoted regex literals all compile with 0 invalid after run_env_diff fix."
+    }
+  },
+  "audit": {},
+  "known_risks": [
+    "Stricter Gate 4 requires refresh to complete within probe_startup wait window (9s); current V3test Rust refresh ~360ms and C++ refresh ~360ms have ample margin.",
+    "Skips only apply when caller explicitly passes -SkipGuiProbe as before."
+  ],
+  "verdict": "PENDING"
+}

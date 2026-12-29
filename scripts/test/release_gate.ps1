@@ -88,8 +88,17 @@ if ($SkipGuiProbe) {
   foreach ($probe in @('probe_startup.ps1','probe_startup_cpp.ps1')) {
     $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $probe) 2>&1 | Out-String
     $bad = ($out -match 'bad binary|truncated|empty tree') -or ($out -match '[1-9][0-9]*\s+bad lines')
-    $ok = ($LASTEXITCODE -eq 0) -and (-not $bad) -and ($out -match 'starting Mod Organizer')
-    Record $probe $ok $(if ($ok) { 'startup OK, 0 bad lines' } else { 'check log' }) | Out-Null
+    # Require completed directory refresh evidence, not just 'starting Mod Organizer':
+    # previously a run that crashed before refresh would still report PASS.
+    if ($probe -eq 'probe_startup.ps1') {
+      $summary = ($out -split [char]10 | Where-Object { $_ -match 'rust refresher:.*files' } | Select-Object -Last 1)
+      $ok = ($LASTEXITCODE -eq 0) -and (-not $bad) -and ($out -match 'starting Mod Organizer') -and ($out -match 'rust refresher:.*0 bad lines')
+    } else {
+      $summary = ($out -split [char]10 | Where-Object { $_ -match 'DirectoryRefresher::refresh' } | Select-Object -Last 1)
+      $ok = ($LASTEXITCODE -eq 0) -and (-not $bad) -and ($out -match 'starting Mod Organizer') -and ($out -match 'DirectoryRefresher::refresh')
+    }
+    $detail = if ($ok -and $summary) { $summary.Trim() } else { 'check log (missing refresh completion or bad lines)' }
+    Record $probe $ok $detail | Out-Null
     if (-not $ok) { $allOk = $false; $logLines.Add($out) }
   }
 }
