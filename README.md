@@ -21,6 +21,7 @@
 - **多语言**：已从官方 2.5.2 发行包导入 **663 个非空 `.qm`（35 种语言码，含 `organizer_zh_CN.qm` 274,567 B、`organizer_zh_TW.qm` 261,258 B）**；Qt `QTranslator` + 设置 → General → Language 自动扫描 `translations/organizer_<lang>.qm` 并按同名语言码加载插件 `.qm`。构建根实测 `language=zh_CN` 日志 `loaded language zh-Hans-CN`，`style=Paper Dark.qss` 启动正常。
 - **复现导入**：`scripts/package/install_i18n_themes.ps1 -SourceDir <官方 2.5.2 解压目录> -BuildRoot <构建根> -LocalRoot <便携版> -Apply` 校验 QM 魔数并增量导入，不改 `ModOrganizer.ini`。
 - **自带插件（全游戏通用）**：已与官方 2.5.2 对齐为 **106 个插件**（含 15 个游戏支持 DLL、`basic_games` 100+ 游戏、全部工具/安装器/Python 插件），只补缺不覆盖本项目定制插件；`scripts/package/install_official_plugins.ps1 -Apply` 可复现，`-SkyrimOnly` 可选 22 插件轻量子集。
+- **插件加载预热优化**：Python 预初始化 worker 顺带预导入 `basic_games` 包及其 `games.*` 子模块并缓存 `BasicGame.setup()` 商店扫描结果（插件对象仍由主线程实例化，加载插件集合一致）：官方 106 插件配置下 `loadPlugins()` 热态中位约 227 → 181 ms（省约 46 ms）；`MO2_NO_BASICGAMES_PREWARM=1` 可关闭预热。注：性能表中 43–53 ms 为早期精简 22 插件配置数值。
 - **上游缺陷修复**：`PythonRunner::load` 单文件 `.py` 分支补上 `ensureFolderInPath(QFileInfo(identifier).absolutePath())`，解决 `FNISPatches.py`/`FNISToolReset.py` 导入同级 `FNISTool` 报 `ModuleNotFoundError` 的问题；全量 106 插件 0 错误，稳态 `loadPlugins()` 241–248ms。
 
 ## 仓库结构

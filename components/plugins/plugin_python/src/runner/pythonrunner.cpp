@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -67,6 +69,105 @@ namespace mo2::python {
             return std::filesystem::path(path).parent_path();
         }
 
+        std::string utf8OfPath(const std::filesystem::path& p)
+        {
+            const std::wstring w = p.wstring();
+            if (w.empty()) { return {}; }
+            const int n = ::WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                                                nullptr, 0, nullptr, nullptr);
+            if (n <= 0) { return {}; }
+            std::string s(n, '\0');
+            ::WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                                  s.data(), n, nullptr, nullptr);
+            return s;
+        }
+
+        bool basicGamesBlacklisted(const std::filesystem::path& iniPath)
+        {
+            // Portable ModOrganizer.ini [pluginBlacklist] section ("N\name=value").
+            // Pure Win32 read so no Qt objects are touched on the worker thread.
+            std::vector<wchar_t> buf(16384, L'\0');
+            const DWORD len = ::GetPrivateProfileSectionW(
+                L"pluginBlacklist", buf.data(), static_cast<DWORD>(buf.size()),
+                iniPath.wstring().c_str());
+            if (len == 0 || len >= buf.size() - 2) { return false; }
+            const wchar_t* cur = buf.data();
+            while (*cur) {
+                std::wstring line(cur);
+                cur += line.size() + 1;
+                const size_t eq = line.rfind(L'=');
+                if (eq == std::wstring::npos) { continue; }
+                std::wstring val = line.substr(eq + 1);
+                while (!val.empty() && val.front() == L' ') { val.erase(val.begin()); }
+                while (!val.empty() && (val.back() == L' ' || val.back() == L'\r')) { val.pop_back(); }
+                if (_wcsicmp(val.c_str(), L"basic_games") == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Pre-import basic_games (and its games.* submodules) plus cache the
+        // BasicGame.setup() store scan results on the preinit worker thread.
+        // Plugin QObjects are still instantiated on the main thread by
+        // PythonRunner::load(): PythonRunner reloads basic_games, whose __init__
+        // then finds a cached setup() and already-cached games.* imports.
+        // Disable with MO2_NO_BASICGAMES_PREWARM=1.
+        void prewarmBasicGames(const std::filesystem::path& pluginFolder)
+        {
+            if (std::getenv("MO2_NO_BASICGAMES_PREWARM") != nullptr) { return; }
+            try {
+                wchar_t exeBuf[MAX_PATH] = {};
+                if (::GetModuleFileNameW(nullptr, exeBuf, MAX_PATH) == 0) { return; }
+                const auto exeDir = std::filesystem::path(exeBuf).parent_path();
+                // only do this for portable instances where ModOrganizer.ini sits next to the exe
+                const auto iniPath = exeDir / "ModOrganizer.ini";
+                std::error_code ec;
+                if (!std::filesystem::exists(iniPath, ec)) { return; }
+                if (basicGamesBlacklisted(iniPath)) {
+                    MOBase::log::info("python preinit: basic_games prewarm skipped (blacklisted)");
+                    return;
+                }
+                // pluginFolder is <exe>/plugins/plugin_python -> plugins root is its parent
+                const auto pluginsRoot = pluginFolder.parent_path();
+                if (!std::filesystem::is_directory(pluginsRoot / "basic_games", ec)) { return; }
+
+                const auto t0 = std::chrono::steady_clock::now();
+                py::dict scope;
+                scope["__builtins__"] = py::module_::import("builtins");
+                scope["plugins_dir"] = py::str(utf8OfPath(pluginsRoot).c_str());
+                const char* code = R"PY(
+import glob, importlib, os, sys
+if plugins_dir not in sys.path:
+    sys.path.insert(0, plugins_dir)
+_bg_dir = os.path.join(plugins_dir, 'basic_games')
+_games_dir = os.path.join(_bg_dir, 'games')
+if os.path.isdir(_bg_dir) and os.path.isdir(_games_dir):
+    import basic_games as _bgpkg
+    _BG = _bgpkg.BasicGame
+    _snap = (_BG.steam_games, _BG.gog_games, _BG.origin_games, _BG.epic_games, _BG.eadesktop_games)
+    def _cached_setup(_snap=_snap, _BG=_BG):
+        (_BG.steam_games, _BG.gog_games, _BG.origin_games, _BG.epic_games, _BG.eadesktop_games) = _snap
+    _BG.setup = staticmethod(_cached_setup)
+    for _f in sorted(glob.glob(os.path.join(_games_dir, '*.py'))):
+        _bn = os.path.basename(_f)
+        if _bn != '__init__.py' and _bn.endswith('.py'):
+            try:
+                importlib.import_module('.games.' + _bn[:-3], 'basic_games')
+            except Exception:
+                pass
+)PY";
+                py::exec(code, scope);
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0).count();
+                MOBase::log::info("python preinit: basic_games prewarmed in {} ms", ms);
+            } catch (const py::error_already_set& ex) {
+                MOBase::log::warn("python preinit: basic_games prewarm failed (non-fatal): {}", ex.what());
+            } catch (const std::exception& ex) {
+                MOBase::log::warn("python preinit: basic_games prewarm failed (non-fatal): {}", ex.what());
+            }
+        }
+
         void preinitThreadProc()
         {
             try {
@@ -99,6 +200,9 @@ namespace mo2::python {
                 }
                 // GIL is held here: run the Python-level setup on this thread
                 const bool imported = postInitImports();
+                if (imported) {
+                    prewarmBasicGames(pluginFolder);
+                }
                 PyEval_SaveThread();
                 MOBase::log::debug("python preinit: interpreter and imports ready (ok={})", imported);
                 g_PreinitState.store(imported ? 2 : 3);
