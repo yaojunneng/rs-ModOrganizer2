@@ -52,17 +52,21 @@ powershell -File scripts\test\run_diff.ps1 -UpdateBaseline
 
 大产物在 `<BuildRoot>\diff\`（不入仓），黄金基线 JSON 在 `docs/diff-baselines\`（入仓）。
 
-## 3. 黄金基线（2026-12-28 03:01 更新）
+## 3. 黄金基线（2026-12-30 01:16 更新；同步修正 12-28 03:01 后未同步的旧表）
 
-V3test 518-origin manifest：SHA256 `5944009D89C9CADD681A837E7CB02D6C761183C4299E2A780021606A271E95B6`（66,794 B）。
-**priority 规则**：data=0；启用 mod 按 `modlist.txt` 顺序为 `N+1 .. 1`（与 MO2 内部 priority 反向、`e.priority + 1` 一致）；junction 路径解析为真实路径。
+V3test 当前 manifest：SHA256 `D4C9A6B7F63CAECBFF11A2E3B5B9353121A1189F3C050C2FB888DD16C7AB3B96`（66,588 B，516 行 = `data` + 515 个启用且目录在磁盘上存在的 mod；`game_data` 指向构建根 `gamePath` 的 `Data`）。
+**priority 规则**：data=0；启用 mod 按 `modlist.txt` 顺序为 `N+1 .. 1`（与 MO2 内部 priority 反向、`e.priority + 1` 一致）；junction 路径解析为真实路径。注意 V3test `modlist.txt` 目前写着 517 个 `+`，其中 `RaceMenu Anniversary Edition`、`优化-静态物体预合并-Faster Objects` 两个 mod 的源目录已被从 V3 `mods` 删除（V3test 下仅剩失效 junction，`Path.is_dir()=False`），manifest 生成时跳过它们。
 
-| 快照 | 基线 SHA256 | 字节数 | 校验 |
+| 快照 | 基线 SHA256（剔除 `T` 行正文） | 字节数（正文） | 非 T 行数 / 说明 |
 |---|---|---|---|
-| `mo2core-v3test-text.json`（剔除 T 行正文） | `7BF3198040B65EE0F7A3124F3F42ADF7B5262CBB2318C4F8B9B96F93E2599375` | 31,015,636（含 T 行 31,015,732） | 172,738 行；03:01 重建，较 12-27 基线仅少 1 行 |
-| `mo2core-v3test-binary.json` | `B8FC786AC8EDE519A38F67B3675279E529625251064B5A50A8368A2DE275CB64` | 13,815,102 | 03:01 重建 |
+| `mo2core-v3test-text.json` | `FEA055EC6C5B80D979553FC7CBBF3762E745612C43ED0111A3ED9700839FCCFA` | 30,908,461（含 T 行原文件 30,908,557 B） | 172,178 行（F 171,662 + M 515 + S 1） |
+| `mo2core-v3test-binary.json` | `0662EC63339844D5F4ADC8A10469FD7E5E0F818577F9CE9EAF577A113256306E` | 13,760,806 | `mo2core.dll` `6E78BE84…` |
 
-> 基线变更原因（2026-12-28 03:01）：逐行 diff 确认唯一差异是用户更新 PGLite 时删除 `skse/plugins/pglite/classification.bin`（文件数 172221→172220），**数据变化非代码回归**；旧基线 text `2BF6F837…` / binary `B40AA6EB…`（与 12-27 归档及 REBUILD-REPORT 更新 50 完全一致）保留作历史。更早的 `0E4018D7…3505` 属更新 48 前语义基线。
+基线变更历史（仅数据变化才更新基线）：
+- 12-27 基线 `2BF6F837…`/`B40AA6EB…` → 12-28 03:01 `7BF31980…`/`B8FC786A…`（用户删 PGLite `classification.bin`）→ 12-28 03:48 `8959E4D9…`/`AFE1890E…`（用户删 RaceMenu 界面/翻译文件；当时非 T 行 172,188、正文 30,909,759 B、binary 13,761,454 B、输入 manifest `8E52DAD1…`）。旧基线备份在 `E:\Modding\_archive\mo2-rust-cleanup-20261227\golden_baseline_pre_20261230_8959E4D9`。
+- **2026-12-30 更新至 `FEA055EC…` / `0662EC63…`**：12-30 重跑门禁时旧基线 FAIL，先做归因再 `-UpdateBaseline`：
+  - 输入 manifest SHA256 从 `8E52DAD1…` 变为 `D4C9A6B7…`（2 个启用 mod 目录已从磁盘移除，manifest 518→516 行，后续 mod 的 priority 序号整体偏移）；非 T 行数 172,188→172,178 恰少 10 行（2 行 M + 8 行 F），binary 少 648 B。
+  - **同输入代码等价验证**：用原版 `DirectoryEntry` 源码编译 C++ 参考 harness（`baseline-cpp`），与 `mo2core.dll`（`--rust-dll`）在同一当前 manifest 上对比：文件集合 `171,662 == 171,662`（`only_cpp=0`、`only_rust=0`），胜者/alts 0 差异（`value_diffs == display_only`），冲突状态 M 0 差异，汇总 S 一致。差异仅为目录显示路径大小写（C++ `addFromOrigin` 按 priority 升序插入且并行建树有线程时序影响，Rust `dir_disp` 按首源 manifest 顺序生成；不影响文件归属/冲突/VFS 重定向）。C++ 并行两次运行间自身有 3,638 处 display 大小写波动；Rust 连续 4 轮及 `--threads 1` vs `--threads 16` 输出逐字节一致（`FEA055EC…`）。GUI 实机 `MO2_RUST_REFRESHER=0` 回退开关正常走纯 C++ 刷新。
 
 ## 4. 模块台账
 

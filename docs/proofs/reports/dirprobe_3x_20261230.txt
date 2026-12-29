@@ -1,0 +1,34 @@
+DIRPROBE_RUN 1 pass=True exit=0
+MO2_EXIT=0
+START pid=22724
+FILE_OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31
+FIND_FIRST_OK count=1445 next_err=18 sample=_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex,_MAGSendModEvent.pex,_MAGVoiceEvents.pex
+NTQUERY_OK status=0x00000000 calls=201 count=202 sample=.,..,_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex
+DIRPROBE_DONE
+
+DIRPROBE_PASS
+DIRPROBE_RUN 2 pass=True exit=0
+MO2_EXIT=0
+START pid=5140
+FILE_OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31
+FIND_FIRST_OK count=1445 next_err=18 sample=_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex,_MAGSendModEvent.pex,_MAGVoiceEvents.pex
+NTQUERY_OK status=0x00000000 calls=201 count=202 sample=.,..,_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex
+DIRPROBE_DONE
+
+DIRPROBE_PASS
+DIRPROBE_RUN 3 pass=True exit=0
+MO2_EXIT=0
+START pid=22964
+FILE_OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31
+FIND_FIRST_OK count=1445 next_err=18 sample=_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex,_MAGSendModEvent.pex,_MAGVoiceEvents.pex
+NTQUERY_OK status=0x00000000 calls=201 count=202 sample=.,..,_MAGAnimation.pex,_MAGBleedoutBugFix.pex,_MAGHeadTracking.pex
+DIRPROBE_DONE
+
+DIRPROBE_PASS
+VFSTEST: MO2_EXIT=0 elapsed=2.9s
+--- result ---
+OPEN_OK n=16 bytes=FA57C0DE03020001000000006A3F7F31
+--- source bytes ---
+(skipped; set MO2_VFSTEST_SOURCE_FILE or pass -SourceFile to compare bytes)
+--- vfs mapping line ---
+[2026-12-29 17:18:17.260 D] VFS mappings updated, linked 518 dirs and 5 files in 604ms

@@ -3,22 +3,44 @@
   "date": "2026-12-28",
   "risk_level": "L2",
   "scope": "DirectoryRefresher Rust 侧优化：新增 48 字节内联路径 InlinePath（RawEntry.lc 与 merge map key 共用）、DispName::Heap(InlinePath) 与内联目录递归前缀，消除 walk 每条目 ~207k 次及目录递归 ~57k 次堆分配。walk 153.5→74.3ms、scan 213.3→128–133ms，刷新总耗时 ~387→300ms；输出逐字节不变。",
-  "files": ["rust/mo2core/src/scan.rs"],
+  "files": [
+    "rust/mo2core/src/scan.rs"
+  ],
   "contract": {
     "semantics": "InlinePath/DispName 仅改变内存布局，as_str() 返回与旧 String 完全相同的字节序列；Hash/Eq/Borrow<str> 委托给 str，merge 分桶与去重语义不变；Display 大小写与 cleanStructure 规则不变。",
-    "abi": ["mo2core_scan_manifest_binary / mo2core_scan_manifest_text ABI 与二进制格式不变"],
+    "abi": [
+      "mo2core_scan_manifest_binary / mo2core_scan_manifest_text ABI 与二进制格式不变"
+    ],
     "rollback": "git 回滚本 commit；MO2_RUST_REFRESHER=0 可回退 C++ 目录刷新"
   },
   "gates": {
-    "cargo_test": {"cmd": "cargo test --release", "exit_code": 0, "evidence": "4 passed; 0 failed"},
-    "diff_baseline": {"cmd": "run_diff.ps1", "exit_code": 0, "evidence": "DIFF_PASS；text 8959E4D9…（30,909,759 B）、binary AFE1890E…（13,761,454 B）与黄金基线逐字节一致"},
-    "compare": {"cmd": "run_meta_diff.ps1 + run_env_diff.ps1", "exit_code": 0, "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"},
-    "release_gate": {"cmd": "release_gate.ps1", "exit_code": 0, "evidence": "GATE_AUTO_PASS 14/14", "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_044003.txt"}
+    "cargo_test": {
+      "cmd": "cargo test --release",
+      "exit_code": 0,
+      "evidence": "4 passed; 0 failed | 重验证 2026-12-30: cargo test --release 全过 (unit 4 + synthetic 4, 0 failed)"
+    },
+    "diff_baseline": {
+      "cmd": "run_diff.ps1",
+      "exit_code": 0,
+      "evidence": "DIFF_PASS；text 8959E4D9…（30,909,759 B）、binary AFE1890E…（13,761,454 B）与黄金基线逐字节一致 | 重验证 2026-12-30: DIFF_PASS（基线按输入数据变化更新：manifest sha 8E52DAD1…→D4C9A6B7…，2 个启用 mod 目录已删除；新基线 text FEA055EC… 30,908,461 B / binary 0662EC63… 13,760,806 B）"
+    },
+    "compare": {
+      "cmd": "run_meta_diff.ps1 + run_env_diff.ps1",
+      "exit_code": 0,
+      "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异 | 重验证 2026-12-30: meta.ini 471 文件 compare mismatches=0；cmdline 样本+实际调用 compare mismatches=0"
+    },
+    "release_gate": {
+      "cmd": "release_gate.ps1",
+      "exit_code": 0,
+      "evidence": "GATE_AUTO_PASS 14/14 | 重验证 2026-12-30: GATE_AUTO_PASS 14/14（构建根与本地便携二进制哈希一致 exe 74F64DAB…/mo2core 6E78BE84…/usvfs 59C48015…；门禁报告已归档入仓 docs/proofs/reports/release_gate_20261230_011608.txt）",
+      "report": "docs/proofs/reports/release_gate_20261230_011608.txt"
+    }
   },
   "audit": {},
   "known_risks": [
     "性能举证明为构建根 V3test 3 轮实测（scan 130.0/127.9/127.6 ms，对比同数据改前 213.3 ms；walk 153.5→74.3 ms）；目录前缀内联的第二处改动仅额外 ~3ms，字节级对拍通过。",
     "已部署 mo2core.dll=6E78BE84… 到 E:\\MO2-Rust-Portable（旧 D9F17FB8… 备份于 E:\\Modding\\_archive\\mo2-rust-cleanup-20261227\\mo2core_D9F17FB8_before_inline_path_20261228.dll）；此改动为纯 Rust 数据输出（逐字节对拍通过），未做真实 SKSE 长时运行。"
   ],
-  "verdict": "PENDING"
+  "verdict": "PENDING",
+  "revalidated_20261230": "2026-12-30 在 HEAD b1fb696（与本地便携 E:/MO2-Rust-Portable 部署二进制一致）重跑门禁并更新证明。此前 12-28 各 gate report 指向构建根 diff/release_gate_20261228_*.txt，因整个 diff/ 目录被清理而丢失，commit_proof.py 复验全部 PROOF_BLOCKED（report file not found）。本轮 release_gate.ps1 在更新数据基线后 GATE_AUTO_PASS；报告副本入库 docs/proofs/reports/ 以防再次被清理。diff_baseline 更新依据（AGENTS.md 允许仅数据变化更新基线）：基线 input.manifest.sha256=8E52DAD1… vs 当前 D4C9A6B7…；启用集中 RaceMenu Anniversary Edition 与 优化-静态物体预合并-Faster Objects 的 mod 目录已不在 V3 mods 磁盘（V3test 留失效 junction），manifest 行数 518→516，非 T 行数少 10（2 M + 8 F）；同 manifest 下用原版 DirectoryEntry 编译的 C++ 参考 harness 与 Rust 对拍：文件集合 171662==171662（0 缺失/多余）、胜者/alts 0 差异、冲突状态 M 0 差异、汇总 S 一致；目录显示大小写受 C++ 升序 priority/并行插入与 Rust 首源 manifest 顺序差异影响（display_only），与文件归属/VFS 无关；Rust 4 轮及 --threads 1/16 输出逐字节一致。"
 }

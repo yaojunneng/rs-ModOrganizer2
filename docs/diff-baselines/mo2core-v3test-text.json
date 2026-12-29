@@ -1,18 +1,18 @@
 {
   "kind": "mo2core-text",
   "label": "current",
-  "sha256": "8959E4D9F579FE6623AC6815668550D218A2F72A3490DED134BE792C456EB3B7",
-  "bytes": 30909759,
-  "lines": 172188,
-  "raw_bytes": 30909855,
-  "elapsed_ms": 465.8,
+  "sha256": "FEA055EC6C5B80D979553FC7CBBF3762E745612C43ED0111A3ED9700839FCCFA",
+  "bytes": 30908461,
+  "lines": 172178,
+  "raw_bytes": 30908557,
+  "elapsed_ms": 427.168,
   "tool": {
     "path": "C:\\Users\\yaojunneng\\Desktop\\RUST MO2\\rust\\mo2core\\target\\release\\mo2core_cli.exe",
-    "sha256": "98DE7DFF036132BFA1B43B44354F4EC3D275ECB46B2BB24E4E3294ED6B67F6A0"
+    "sha256": "838383F264F7264D55AEF888B149466516402B8AEF9FC7FBB4BFFB08B4C9C50D"
   },
   "input": {
     "manifest": "E:\\Modding\\projects\\mo2-rust-rebuild\\diff\\v3test_manifest.tsv",
-    "sha256": "8E52DAD159D7B6AC817982AE5A230BCEF4167D16CFA0581D6CC16C470CDA1854"
+    "sha256": "D4C9A6B7F63CAECBFF11A2E3B5B9353121A1189F3C050C2FB888DD16C7AB3B96"
   },
-  "timestamp": "2026-12-27T19:48:00Z"
+  "timestamp": "2026-12-29T17:16:07Z"
 }

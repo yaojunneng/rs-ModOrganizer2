@@ -1,0 +1,6 @@
+phase0-to-3-20261228.json :: exit=0 :: PROOF_READY id=phase0-to-3-20261228 risk=L3 gates=6
+vfs-linktarget-pool-20261228.json :: exit=0 :: PROOF_READY id=vfs-linktarget-pool-20261228 risk=L3 gates=6
+vfs-fast-compare-20261228.json :: exit=0 :: PROOF_READY id=vfs-fast-compare-20261228 risk=L3 gates=6
+vfs-perf-l4-20261228.json :: exit=0 :: PROOF_READY id=vfs-perf-l4-20261228 risk=L4 gates=7
+rust-scan-inline-path-20261228.json :: exit=0 :: PROOF_READY id=rust-scan-inline-path-20261228 risk=L2 gates=4
+full-game-plugins-20261228.json :: exit=0 :: PROOF_READY id=full-game-plugins-20261228 risk=L2 gates=4

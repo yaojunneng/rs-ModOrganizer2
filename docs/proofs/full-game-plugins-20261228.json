@@ -10,19 +10,39 @@
   ],
   "contract": {
     "semantics": "PythonRunner::load 对单文件 .py 插件先调用 ensureFolderInPath(QFileInfo(identifier).absolutePath()) 再 eval_file，与已有的整模块分支行为对齐；仅在 sys.path 中增量插入 plugins 目录，不改变 eval_file 命名空间或插件生命周期；导入脚本只补缺不覆盖本项目定制 DLL/脚本。",
-    "abi": ["plugin_python ABI 不变；runner.dll / plugin_python.dll 重新编译并同步到构建根与本地便携"],
+    "abi": [
+      "plugin_python ABI 不变；runner.dll / plugin_python.dll 重新编译并同步到构建根与本地便携"
+    ],
     "rollback": "git 回滚本 commit；原 runner.dll 99CD7C39… / plugin_python.dll E1309789… 仍在旧版备份中，官方插件文件可从 Mod.Organizer-2.5.2.7z 复原"
   },
   "gates": {
-    "cargo_test": {"cmd": "cargo test --release", "exit_code": 0, "evidence": "4 passed; 0 failed"},
-    "diff_baseline": {"cmd": "run_diff.ps1", "exit_code": 0, "evidence": "DIFF_PASS，text/binary 与黄金基线逐字节一致"},
-    "compare": {"cmd": "run_meta_diff.ps1 + run_env_diff.ps1", "exit_code": 0, "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异"},
-    "release_gate": {"cmd": "release_gate.ps1", "exit_code": 0, "evidence": "GATE_AUTO_PASS 14/14；全量插件启动 106 plugins / 0 errors / loadPlugins() 241–248ms 稳态", "report": "E:/Modding/projects/mo2-rust-rebuild/diff/release_gate_20261228_050648.txt"}
+    "cargo_test": {
+      "cmd": "cargo test --release",
+      "exit_code": 0,
+      "evidence": "4 passed; 0 failed | 重验证 2026-12-30: cargo test --release 全过 (unit 4 + synthetic 4, 0 failed)"
+    },
+    "diff_baseline": {
+      "cmd": "run_diff.ps1",
+      "exit_code": 0,
+      "evidence": "DIFF_PASS，text/binary 与黄金基线逐字节一致 | 重验证 2026-12-30: DIFF_PASS（基线按输入数据变化更新：manifest sha 8E52DAD1…→D4C9A6B7…，2 个启用 mod 目录已删除；新基线 text FEA055EC… 30,908,461 B / binary 0662EC63… 13,760,806 B）"
+    },
+    "compare": {
+      "cmd": "run_meta_diff.ps1 + run_env_diff.ps1",
+      "exit_code": 0,
+      "evidence": "meta 471 文件 0 差异；cmdline 7 样本 0 差异 | 重验证 2026-12-30: meta.ini 471 文件 compare mismatches=0；cmdline 样本+实际调用 compare mismatches=0"
+    },
+    "release_gate": {
+      "cmd": "release_gate.ps1",
+      "exit_code": 0,
+      "evidence": "GATE_AUTO_PASS 14/14；全量插件启动 106 plugins / 0 errors / loadPlugins() 241–248ms 稳态 | 重验证 2026-12-30: GATE_AUTO_PASS 14/14（构建根与本地便携二进制哈希一致 exe 74F64DAB…/mo2core 6E78BE84…/usvfs 59C48015…；门禁报告已归档入仓 docs/proofs/reports/release_gate_20261230_011608.txt）",
+      "report": "docs/proofs/reports/release_gate_20261230_011608.txt"
+    }
   },
   "audit": {},
   "known_risks": [
     "全量插件加载使 loadPlugins() 从 61ms 增至 ~241–248ms（稳态），这是替代原版 MO2 全游戏通用的必要代价；-SkyrimOnly 可选子集 140ms。",
     "未做真实 SKSE 长时运行（L4 手工项）；构建根与本地便携均已导入官方资产与重新编译的 runner.dll/plugin_python.dll。"
   ],
-  "verdict": "PENDING"
+  "verdict": "PENDING",
+  "revalidated_20261230": "2026-12-30 在 HEAD b1fb696（与本地便携 E:/MO2-Rust-Portable 部署二进制一致）重跑门禁并更新证明。此前 12-28 各 gate report 指向构建根 diff/release_gate_20261228_*.txt，因整个 diff/ 目录被清理而丢失，commit_proof.py 复验全部 PROOF_BLOCKED（report file not found）。本轮 release_gate.ps1 在更新数据基线后 GATE_AUTO_PASS；报告副本入库 docs/proofs/reports/ 以防再次被清理。diff_baseline 更新依据（AGENTS.md 允许仅数据变化更新基线）：基线 input.manifest.sha256=8E52DAD1… vs 当前 D4C9A6B7…；启用集中 RaceMenu Anniversary Edition 与 优化-静态物体预合并-Faster Objects 的 mod 目录已不在 V3 mods 磁盘（V3test 留失效 junction），manifest 行数 518→516，非 T 行数少 10（2 M + 8 F）；同 manifest 下用原版 DirectoryEntry 编译的 C++ 参考 harness 与 Rust 对拍：文件集合 171662==171662（0 缺失/多余）、胜者/alts 0 差异、冲突状态 M 0 差异、汇总 S 一致；目录显示大小写受 C++ 升序 priority/并行插入与 Rust 首源 manifest 顺序差异影响（display_only），与文件归属/VFS 无关；Rust 4 轮及 --threads 1/16 输出逐字节一致。"
 }
