@@ -1,0 +1,33 @@
+{
+  "change_id": "meta-env-unit-tests-20261230",
+  "date": "2026-12-30",
+  "risk_level": "L1",
+  "scope": "expand Rust unit tests for default-on meta.rs and env.rs (4 -> 14 lib tests, 8 -> 18 total); test-only production logic untouched; record negative scan experiments in migration ledger",
+  "files": [
+    "rust/mo2core/src/meta.rs",
+    "rust/mo2core/src/env.rs",
+    "docs/RUST-MIGRATION.md",
+    "docs/proofs/meta-env-unit-tests-20261230.json"
+  ],
+  "contract": {
+    "semantics": "Production functions unchanged: only test modules of meta.rs and env.rs edited (plus migration ledger notes). Tests cover C++ behaviors verified from source: comment lines containing equals, quoted vs unquoted values, standard escape codes, hex and octal escapes, line continuation, percent-encoded keys, section prefixes, binary length-prefixed roundtrip with embedded NUL and newlines, color Variant whitelist, surrogate fallback, and command-line quote slicing.",
+    "abi": [],
+    "rollback": "git revert of this test-only commit; runtime binaries unchanged (install\\bin\\mo2core.dll kept at baseline sha 6E78BE84...)"
+  },
+  "gates": {
+    "cargo_test": {
+      "exit_code": 0,
+      "evidence": "cargo test --release on 2026-12-30: lib 14 passed / 0 failed + synthetic integration 4 passed / 0 failed (18 total, previously 8); doc-tests 0"
+    },
+    "diff_baseline": {
+      "exit_code": 0,
+      "evidence": "run_diff.ps1 DIFF_PASS (text FEA055EC... / binary 0662EC63... unchanged, build-root mo2core.dll sha 6E78BE84... unchanged). Also run_meta_diff.ps1 META_DIFF_PASS mismatches=0 and run_env_diff.ps1 ENV_DIFF_PASS on V3test compare mode."
+    }
+  },
+  "audit": {},
+  "known_risks": [
+    "Known unasserted extreme edges documented in RUST-MIGRATION §6 item 6: \\x hex escapes wider than 16 bits (e.g. \\x10041) differ between C++ char16_t wrap and Rust u32; non-ASCII \\s whitespace (e.g. U+00A0) behavior under Qt QRegularExpression default flags vs Rust char::is_whitespace() not empirically asserted; %U surrogate code units in keys not asserted (surrogate values in values safely return Err -> C++ QSettings fallback, which is asserted).",
+    "Tests-only change; production DLL/exe intentionally not redeployed by this commit."
+  ],
+  "verdict": "PENDING"
+}

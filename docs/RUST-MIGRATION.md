@@ -99,3 +99,13 @@ V3test 当前 manifest：SHA256 `D4C9A6B7F63CAECBFF11A2E3B5B9353121A1189F3C050C2
 3. V3 实例只读、测试用 V3test；禁止永久删除，归档用 `Move-Item` 到 `E:\Modding\_archive`。
 4. 发布前必过全新解压两轮启动 + `dirprobe` + CLI VFS + 真实 SKSE 启动 A/B；README 推荐状态与 Release 正文同步。
 5. 概率性 `NiSourceTexture::__vecDtor` exit 崩溃未定位前，不做任何「最小化 / 降优先级 / 修剪工作集」后台驻留改动，也不默认开启 M-06。
+
+## 6. 负结果与工程备忘（2026-12-30 凌晨自主实验，全部已回退/记录）
+
+1. **merge 的 `dir_disp` String→InlinePath + `sort_origins` 原地 Vec（负收益，已回退）**：输出与基线逐字节一致（text `FEA055EC…` / binary `0662EC63…`），但 DLL 二进制扫描中位 120.71→123.74 ms、trace `merge` 29.2→29.7 ms（噪声内略差，无收益）。
+2. **按 origin 本地 `local_dirs` 并行分桶（改变显示大小写，非字节等价，已回退）**：文件归属/alts/冲突状态完全一致（文件集合 171,662=171,662，`only=0`），但因 `ensure_dir_display` 回退分支在本地 map 里用本地父前缀而非全局 `dir_disp` 父前缀组合子路径，30,445 个文件显示大小写改变（如 `BodySlide`→`bodyslide`），text/binary 哈希偏离基线，不满足逐字节门禁。跨源共享父前缀的目录大小写不能按 origin 独立预计算。
+3. **`sort_origins` 与 `drop(walked)` 并行化 + 原地 `alts.insert(0,…)`（负收益，已回退）**：字节完全一致（`DIFF_PASS`，40 次调用哈希唯一 `0662EC63…`），但 20 对交替 A/B 二进制扫描中位 **113.86 → 115.82 ms**。结论：原串行 sort/drop 已足够快，额外开 8+5 个 scoped 线程的创建成本超过并行节省。
+4. **单次扫描级常驻线程池（Mutex+Condvar 复用 walk/merge/serialize/drop 线程，负收益，已回退）**：输出逐字节一致、`MO2CORE_NO_SCOPED_POOL=1` 回退分支测试通过，但 20 对 A/B 中位 **125.65 → 131.59 ms（更慢）**。原因：① 阶段间 Condvar 唤醒与 16 线程抢少量 shard 任务的开销；② 任务闭包改为每 origin 新建枚举缓冲 `bufs`，丢失了原来按 worker 跨 origin 复用 `bufs` 的设计。**当前 walk（NT 遍历）与 merge 结构已被多轮优化逼近局部最优，后续如无新数据结构思路不要盲目加线程池或拆串行段。**
+5. **`run_env_diff.ps1` 正则未转义假通过（已修复，L0 证明）**：原脚本第 23 行 `'sample mismatch|Rust/C++ mismatch:'` 的裸 `++` 触发 PowerShell `OperationStopped`，在 `Continue` 下导致 `$errors` 为 `$null`，**真实 sample mismatch 行也会被算作 0 而假通过**；同时 `samples=` 打印的是汇总行数。已转义正则、改标签为 `summary_lines=`、增加离线 `-InputLog` 自测入口；验证 2 轮真实运行 + 5 个正反离线用例 + 缺 BuildRoot exit 2 全符合预期。
+6. **`meta.rs` / `env.rs` 单测补强（已合入，L1 证明）**：这两个模块已在线上默认开启（`MO2_META_RUST` / `MO2_ENV_RUST`），原 Rust 单元测试仅各 2 个。新增后 lib 单测 **4 → 14**，加集成共 **18 个测试**全过；C++ compare 模式 0 差异、黄金基线 `DIFF_PASS` 不变（生产逻辑零改动）。
+   - 已知未断言的极端边缘（记入证明 known_risks）：`\x` 十六进制超 4 位/超 u16 时 C++ `char16_t` 按 16 位截断而 Rust 用 `u32`（如 `\x10041`）；`\s` 对非 ASCII 空白（如 U+00A0）在 Qt `QRegularExpression` 默认标志与 Rust `char::is_whitespace()` 下是否完全一致未实证（常规空格/tab/换行已覆盖且实测 compare 0 差异）；`meta_unescape_key` 对 `%U` 代理区码元（D800–DFFF）的处理与 QString QChar 行为差异（值里的代理码元已由 `push_unit` 返回 `Err` 安全回退 C++）。

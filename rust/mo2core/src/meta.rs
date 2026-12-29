@@ -403,7 +403,10 @@ mod tests {
     fn parses_bom_sections_and_escapes() {
         let raw = b"\xef\xbb\xbf[General]\r\ncomments = hello\\nworld\r\nmodid=42\r\n[InstalledFiles]\r\n1/modid=7\r\n[Plugins]\r\nFoo\\Bar=1\r\n";
         let out = parse_meta_ini_kv(raw).unwrap();
-        assert_eq!(out, "comments\thello\nworld\nmodid\t42\ninstalledFiles/1/modid\t7\nPlugins/Foo/Bar\t1\n");
+        assert_eq!(
+            out,
+            "comments\thello\nworld\nmodid\t42\ninstalledFiles/1/modid\t7\nPlugins/Foo/Bar\t1\n"
+        );
     }
 
     #[test]
@@ -411,5 +414,130 @@ mod tests {
         assert!(parse_meta_ini_kv(b"comments=a,b\n").is_err());
         assert!(parse_meta_ini_kv(b"comments=@Variant(0)\n").is_err());
         assert!(parse_meta_ini_kv(b"[General\ncomments=x\n").is_err());
+    }
+
+    fn decode_kv_binary(buf: &[u8]) -> Vec<(String, String)> {
+        let mut pos = 0usize;
+        let mut out = Vec::new();
+        while pos < buf.len() {
+            assert!(pos + 4 <= buf.len(), "truncated key length");
+            let kl = u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4;
+            assert!(pos + kl + 4 <= buf.len(), "truncated key bytes");
+            let key = String::from_utf8(buf[pos..pos + kl].to_vec()).unwrap();
+            pos += kl;
+            let vl = u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4;
+            assert!(pos + vl <= buf.len(), "truncated value bytes");
+            let val = String::from_utf8(buf[pos..pos + vl].to_vec()).unwrap();
+            pos += vl;
+            out.push((key, val));
+        }
+        assert_eq!(pos, buf.len());
+        out
+    }
+
+    #[test]
+    fn comment_lines_with_equals_are_skipped() {
+        let out = parse_meta_ini_kv(b"; fake modid=999\nmodid=7\n; another\r\nMODID=8\n").unwrap();
+        assert_eq!(out, "modid\t7\nmodid\t8\n");
+    }
+
+    #[test]
+    fn quoted_and_unquoted_value_rules() {
+        assert_eq!(
+            parse_meta_ini_kv(b"notes=\"  a,b=c  \"  \n").unwrap(),
+            "notes\t  a,b=c  \n"
+        );
+        assert_eq!(
+            parse_meta_ini_kv(b"version=  1.2.3  \t\n").unwrap(),
+            "version\t1.2.3\n"
+        );
+        assert_eq!(
+            parse_meta_ini_kv(b"url=\"https://nexus.example/mod?a=b").unwrap(),
+            "url\thttps://nexus.example/mod?a=b\n"
+        );
+    }
+
+    #[test]
+    fn escape_sequences_hex_octal_and_line_continuation() {
+        let out = parse_meta_ini_kv(b"comments=\\a\\b\\f\\n\\r\\t\\v\\\"\\?\\'\\\\\n").unwrap();
+        assert_eq!(
+            out,
+            format!("comments\t{}\n", "\u{7}\u{8}\u{c}\n\r\t\u{b}\"?'\\")
+        );
+        assert_eq!(
+            parse_meta_ini_kv(b"version=\\x41\\x4a\\x6c\\101\\070\n").unwrap(),
+            "version\tAJlA8\n"
+        );
+        assert_eq!(
+            parse_meta_ini_kv(b"version=\\x41\\x\n").unwrap(),
+            "version\tA\n"
+        );
+        assert_eq!(
+            parse_meta_ini_kv(b"notes=ab\\\r\ncd\\\nef\n").unwrap(),
+            "notes\tabcdef\n"
+        );
+    }
+
+    #[test]
+    fn key_unescape_and_canonical_root_filtering() {
+        let raw = b"MoDiD=11\nGameName=SkyrimSE\nunknownKey=ignored\nversion%20x=1\n";
+        assert_eq!(parse_meta_ini_kv(raw).unwrap(), "modid\t11\ngameName\tSkyrimSE\n");
+
+        let plugins = parse_meta_ini_kv(b"[Plugins]\nFoo\\Bar%20Baz%U4E2D=value\n").unwrap();
+        assert_eq!(plugins, "Plugins/Foo/Bar Baz中\tvalue\n");
+        assert_eq!(
+            parse_meta_ini_kv(b"[Plugins]\nA%ZZ%=1\n").unwrap(),
+            "Plugins/A%ZZ%\t1\n"
+        );
+    }
+
+    #[test]
+    fn sections_and_duplicate_key_order_in_binary() {
+        let raw = b"[GENERAL]\nmodid=1\n[other]\nmodid=99\n[InstalledFiles]\n1\\installedFileID=3\n[plugins]\nFoo=bar\n[General]\nmodid=2\n";
+        assert_eq!(
+            parse_meta_ini_kv(raw).unwrap(),
+            "modid\t1\ninstalledFiles/1/installedFileID\t3\nPlugins/Foo\tbar\nmodid\t2\n"
+        );
+
+        let bin = parse_meta_ini_kv_binary(b"modid=1\nmodid=2\n").unwrap();
+        assert_eq!(
+            decode_kv_binary(&bin),
+            vec![
+                ("modid".to_string(), "1".to_string()),
+                ("modid".to_string(), "2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn binary_roundtrip_preserves_nul_tabs_and_newlines() {
+        let bin = parse_meta_ini_kv_binary(b"comments=a\\0b\\t\\n\\101\n").unwrap();
+        assert_eq!(
+            decode_kv_binary(&bin),
+            vec![("comments".to_string(), "a\0b\t\nA".to_string())]
+        );
+    }
+
+    #[test]
+    fn variant_whitelist_and_surrogate_fallback() {
+        let good = meta_invalid_color_variant();
+        let mut raw_val = Vec::new();
+        // fixed 4 hex digits prevent greedy \x parsing from eating adjacent letters
+        for ch in good.chars() {
+            raw_val.extend_from_slice(format!("\\x{:04x}", ch as u32).as_bytes());
+        }
+        let mut input = b"color=".to_vec();
+        input.extend_from_slice(&raw_val);
+        input.push(b'\n');
+        assert_eq!(
+            decode_kv_binary(&parse_meta_ini_kv_binary(&input).unwrap()),
+            vec![("color".to_string(), good)]
+        );
+
+        assert!(parse_meta_ini_kv(b"url=@foo\n").is_err());
+        assert!(parse_meta_ini_kv(b"version=@foo\n").is_err());
+        assert!(parse_meta_ini_kv(b"comments=\\xD800\n").is_err());
     }
 }
