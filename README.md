@@ -10,9 +10,10 @@
 
 ## 发行版本
 
-- **修复版测试包 `v2.5.2-rs-beta.2`（预发行，推荐）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.2) · [发行说明](docs/releases/v2.5.2-rs-beta.2.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B）；修复 USVFS 共享内存节点名跨进程失效导致的游戏内启动崩溃。
-- **`v2.5.2-rs-beta.3`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.3) · [发行说明](docs/releases/v2.5.2-rs-beta.3.md) —— 已知问题：实验性“轻量后台驻留”会在部分启动中导致游戏加载期崩溃（`NiSourceTexture` 纯虚调用），请勿使用，改用 beta.2。
-- **`v2.5.2-rs-beta.1`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 已知问题：游戏内 SKSE/SkyrimSE 枚举目录会崩溃，请勿使用，改用 beta.2。
+- **`v2.5.2-rs-beta.4`（预发行，推荐）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.4) · [发行说明](docs/releases/v2.5.2-rs-beta.4.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（196,708,946 B，SHA256 `EC59520AFE77C77DAA639811F6B1E3178E9C20B4532667F7C05DC2CC622B00B4`）；含 USVFS/扫描提速、Rust meta/cmdline 模块、官方 106 插件（含 PythonRunner 导入修复）与 35 语言/23 主题。
+- **`v2.5.2-rs-beta.2`（预发行，上一稳定版）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.2) · [发行说明](docs/releases/v2.5.2-rs-beta.2.md) —— 便携测试包 `MO2-2.5.2-Rust-Portable.zip`（149,066,514 B）；修复 USVFS 共享内存节点名跨进程失效导致的游戏内启动崩溃。
+- **`v2.5.2-rs-beta.3`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.3) · [发行说明](docs/releases/v2.5.2-rs-beta.3.md) —— 已知问题：实验性“轻量后台驻留”会在部分启动中导致游戏加载期崩溃（`NiSourceTexture` 纯虚调用），请勿使用。
+- **`v2.5.2-rs-beta.1`（已废弃）**：[GitHub Release](https://github.com/yaojunneng/rs-ModOrganizer2/releases/tag/v2.5.2-rs-beta.1) · [发行说明](docs/releases/v2.5.2-rs-beta.1.md) —— 已知问题：游戏内 SKSE/SkyrimSE 枚举目录会崩溃，请勿使用。
 
 ## 多语言与主题
 

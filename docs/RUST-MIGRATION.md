@@ -10,6 +10,7 @@
 - 阶段 3 归档与启动层 ✅：M-08a 命令行拆分 0 差异；M-07 BSA / M-08b 复核暂缓
 - 阶段 4 性能攻坚 ✅（L4 收口）：M-06b `linkTarget` 池化 + M-06c 快速 ASCII 比较器 + 透明 `lower_bound`/`emplace_hint`（`59C48015…`，累计 585→512ms ~12.5%）；`emplace` 206→190ms、`createNode` ~170ms、`createPtr` ~46ms。NodePoolAllocator / cached_node_allocator 池化 map 节点均回退
 - 阶段 4b DirectoryRefresher Rust 侧 ✅（L2 收口）：`InlinePath` 48 字节内联路径 + 内联目录前缀（`scan.rs`），walk 153.5→74.3ms、scan 213.3→128–133ms、刷新总耗时 ~387→300ms；输出逐字节一致（`DIFF_PASS`），门禁 14/14；证明 `docs/proofs/rust-scan-inline-path-20261228.json`；`mo2core.dll=6E78BE84…` 已部署本地便携
+- 发行收口：`v2.5.2-rs-beta.4`（全游戏通用版第一轮 + 性能攻坚收口）打包验证并发布 GitHub Pre-release；候选包全新解压两轮 alive=True/0 bad lines，用户 SKSE 多次实测正常退出（exit code 0）。
 - 当前门禁 14/14 PASS + 3/3 dirprobe；`59C48015…` 已部署本地便携，**用户 L4 实测 SKSE 无崩溃**（04:29 SKSE 日志更新、无新 DumpDiver 报告）；收口证明 `docs/proofs/vfs-perf-l4-20261228.json`（`PROOF_READY risk=L4 gates=7`）；已本地提交 `c0f57d4`→`d1f1891`→`7938d03`→`fc78016`，未 push、未发布
 
 ## 1. 目标与边界
