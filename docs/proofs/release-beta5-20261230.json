@@ -1,0 +1,31 @@
+{
+  "change_id": "release-beta5-notes-and-artifact-20261230",
+  "date": "2026-12-30",
+  "risk_level": "L0",
+  "scope": "v2.5.2-rs-beta.5 release notes, README recommendation bump, and beta.5 zip artifact/hash consistency verification",
+  "files": [
+    "README.md",
+    "docs/releases/v2.5.2-rs-beta.5.md"
+  ],
+  "contract": {
+    "semantics": "Documentation and release metadata only; binary artifact built and verified via L2 proof bsa-prefix-and-translator-dedup-20261230 and fresh-extract 2-round test.",
+    "abi": [],
+    "rollback": "Git revert README.md and release notes; GitHub release/tag can be marked deprecated or superseded."
+  },
+  "gates": {
+    "syntax_check": {
+      "exit_code": 0,
+      "evidence": "release notes markdown structure & fence check PASS: RELEASE_MD_SYNTAX_OK lines=42"
+    },
+    "script_run": {
+      "exit_code": 0,
+      "report": "docs/proofs/reports/beta5_artifact_check_output_20261230.txt",
+      "evidence": "Executed beta5_artifact_check.py: zip size 197031586 B and SHA256 3D73FA30608FF73018928186FF096292613EA37C5C4BA2E7D69CAE9E4D27DC15 match docs and README; fresh-extract 2 rounds alive=True, Responding=True, exit=0, errLines=0, warnLines=0."
+    }
+  },
+  "audit": {},
+  "known_risks": [
+    "Beta.5 C++ increment not separately SKSE-run on a fresh game session (VFS/injection unchanged from beta.4; prewarm runner source user-verified on SKSE)."
+  ],
+  "verdict": "PENDING"
+}
