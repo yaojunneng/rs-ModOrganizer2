@@ -550,9 +550,8 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
           [=](auto&& message) {
             showMessage(message);
           });
-  for (const QString& fileName : m_PluginContainer.pluginFileNames()) {
-    installTranslator(QFileInfo(fileName).baseName());
-  }
+  // Plugin translators were already installed by languageChange() above;
+  // installing them a second time here only added duplicate QTranslators.
 
   updateModPageMenu();
 
@@ -3161,8 +3160,9 @@ void MainWindow::installTranslator(const QString& name)
       break;
     }
   }
+  static const QRegularExpression englishLangRe(QStringLiteral("^.*_(EN|en)(-.*)?$"));
   if (!hasTranslation) {
-    if (m_CurrentLanguage.contains(QRegularExpression("^.*_(EN|en)(-.*)?$"))) {
+    if (m_CurrentLanguage.contains(englishLangRe)) {
       log::debug("localization file %s not found", fileName);
     }  // we don't actually expect localization files for English (en, en-us, en-uk, and
        // any variation thereof)
@@ -3171,7 +3171,7 @@ void MainWindow::installTranslator(const QString& name)
 
   QTranslator* translator = new QTranslator(this);
   if (!translator->load(fileName, qApp->applicationDirPath() + "/translations")) {
-    if (m_CurrentLanguage.contains(QRegularExpression("^.*_(EN|en)(-.*)?$"))) {
+    if (m_CurrentLanguage.contains(englishLangRe)) {
       log::debug("localization file %s not found", fileName);
     }
   }

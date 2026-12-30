@@ -170,6 +170,33 @@ void DirectoryEntry::addFromAllBSAs(const std::wstring& originName,
                                     const std::vector<std::wstring>& loadOrder,
                                     DirectoryStats& stats)
 {
+  // Precompute plugin stem prefixes once per call instead of per archive:
+  // loadOrder has ~166 entries and every archive used to rebuild its stem via
+  // std::filesystem::path + ToLowerCopy and re-run std::find on each match.
+  // Semantics preserved exactly: order is the first index of the last matching
+  // loadOrder entry (duplicates resolve to their first index via find()).
+  struct PluginStemPrefix
+  {
+    std::wstring prefixDash;  // <stem-lc> + " - "
+    std::wstring prefixDot;   // <stem-lc> + "."
+    int firstIndex;
+  };
+  std::vector<PluginStemPrefix> prefixes;
+  prefixes.reserve(loadOrder.size());
+  for (std::size_t i = 0; i < loadOrder.size(); ++i) {
+    const auto& plugin = loadOrder[i];
+    const auto it = std::find(loadOrder.begin(), loadOrder.begin() + i, plugin);
+    if (it != loadOrder.begin() + i) {
+      continue;  // duplicate plugin name: original find() never picks index > i
+    }
+    auto stemLc = ToLowerCopy(std::filesystem::path(plugin).stem().native());
+    PluginStemPrefix p;
+    p.prefixDash = stemLc + L" - ";
+    p.prefixDot  = std::move(stemLc) + L".";
+    p.firstIndex = static_cast<int>(i);
+    prefixes.push_back(std::move(p));
+  }
+
   for (const auto& archive : archives) {
     const std::filesystem::path archivePath(archive);
     const auto filename = archivePath.filename().native();
@@ -182,16 +209,10 @@ void DirectoryEntry::addFromAllBSAs(const std::wstring& originName,
 
     int order = -1;
 
-    for (auto plugin : loadOrder) {
-      const auto pluginNameLc =
-          ToLowerCopy(std::filesystem::path(plugin).stem().native());
-
-      if (filenameLc.starts_with(pluginNameLc + L" - ") ||
-          filenameLc.starts_with(pluginNameLc + L".")) {
-        auto itor = std::find(loadOrder.begin(), loadOrder.end(), plugin);
-        if (itor != loadOrder.end()) {
-          order = std::distance(loadOrder.begin(), itor);
-        }
+    for (const auto& p : prefixes) {
+      if (filenameLc.starts_with(p.prefixDash) ||
+          filenameLc.starts_with(p.prefixDot)) {
+        order = p.firstIndex;
       }
     }
 

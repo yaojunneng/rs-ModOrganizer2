@@ -1,0 +1,43 @@
+{
+  "change_id": "bsa-prefix-and-translator-dedup-20261230",
+  "date": "2026-12-30",
+  "risk_level": "L2",
+  "scope": "C++ refresher BSA loadOrder stem-prefix precomputation + MainWindow duplicate plugin translator load removal and static regex",
+  "files": [
+    "components/organizer/src/shared/directoryentry.cpp",
+    "components/organizer/src/mainwindow.cpp"
+  ],
+  "contract": {
+    "semantics": "addFromAllBSAs precomputes lowercased stem prefixes (<stem>+' - ', <stem>+'.') once per call and skips duplicate plugin strings after their first index, preserving original order = first index of last matching loadOrder entry; addFromBSA loop unchanged. MainWindow removes second plugin-only installTranslator loop in ctor (languageChange() already installs the exact same pluginFileNames() loop into m_Translators) and hoists englishLangRe QRegularExpression to function-static const.",
+    "abi": [
+      "DirectoryEntry::addFromAllBSAs (unchanged C++ signature)",
+      "MainWindow::installTranslator (unchanged signature)"
+    ],
+    "rollback": "Revert the two files and rebuild modorganizer; Rust refresher rollback remains MO2_RUST_REFRESHER=0, BSA order change is pure local computation with MO2_REFRESH_DUMP byte-identical verification."
+  },
+  "gates": {
+    "cargo_test": {
+      "exit_code": 0,
+      "evidence": "release_gate GATE 2 PASS: cargo test --release 14 lib + 4 synthetic = 18 passed, 0 failed"
+    },
+    "diff_baseline": {
+      "exit_code": 0,
+      "evidence": "release_gate GATE 3 PASS: run_diff.ps1 DIFF_PASS (text+binary golden baselines unchanged)"
+    },
+    "compare": {
+      "exit_code": 0,
+      "evidence": "release_gate GATE 3 PASS: run_meta_diff.ps1 mismatches=0 and run_env_diff.ps1 mismatches=0; C++ full tree MO2_REFRESH_DUMP on clean candidate binary SHA256=8C40F866A8DD22C6DC02FA2EC6272B462BE05AEE95D17518959C4B443845DA5D byte-identical to pre-change baseline; 8+8 A/B all 16 runs exit=0 and identical 97 loaded plugins."
+    },
+    "release_gate": {
+      "exit_code": 0,
+      "report": "docs/proofs/reports/release_gate_bsa_trans_20261230.txt",
+      "evidence": "GATE_AUTO_PASS (all auto gates PASS, exit 0) on 2026-12-30 16:34-16:35 with clean candidate ModOrganizer.exe SHA256 prefix EFFA28BFA92E. Safe no-force-kill 8+8 alternating A/B (see ab_safe_bsa_trans_20261230.csv): MainWindow setup median 141 -> 125.5 ms (-15.5 ms), start-to-first-paint median 533.5 -> 504.5 ms (-29 ms)."
+    }
+  },
+  "audit": {},
+  "known_risks": [
+    "MO2_REFRESH_DUMP lists only files with loose primary origin (archive-only files skipped by dump() itself), so dump parity covers all 189,450 loose-originated files; archive loadOrder computation also covered by original-formula unit-equivalence reasoning (first index of last matching entry, duplicate strings ignored).",
+    "Plugin translator list identical because languageChange() at ctor start installs the same pluginFileNames() loop; manual language switch still rebuilds m_Translators normally."
+  ],
+  "verdict": "PENDING"
+}

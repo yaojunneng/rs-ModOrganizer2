@@ -1,0 +1,20 @@
+[PASS] file ModOrganizer.exe :: EFFA28BFA92E313D248F4DF72A2A68EB3D881FB42A8771441CCC06244FF2E641
+[PASS] file mo2core.dll :: 6E78BE84760070300170451FFAFCD20F95AF94C5A3306DA90B5C719C528ADD9A
+[PASS] file usvfs_x64.dll :: 59C48015F63D8AF13AB66036A6BB93A5C7814D65816E88C54B42AD1BB3FB9CE8
+[PASS] file profiles\V3test\modlist.txt :: ED82D2C5E793FFF74CB13C6BA2419F38B61CF00DF7DA24209071C9AC0BEA2AC4
+[CLEANUP] archived pre-existing cache -> E:\Modding\projects\mo2-rust-rebuild\diff\cache_backup\mod_meta_cache_pre-existing_163459.dat
+[PASS] no mod_meta_cache.dat in bin :: clean
+[PASS] cargo test --release :: test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s | test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s | test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s | test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[PASS] run_diff.ps1 (mo2core text+binary) :: DIFF_PASS
+[PASS] run_meta_diff.ps1 (meta.ini C++/Rust) :: compare mismatches=0
+[PASS] run_env_diff.ps1 (cmdline C++/Rust) :: compare mismatches=0
+[PASS] probe_startup.ps1 :: [2026-12-30 08:35:26.492 I] rust refresher: 189450 files from 519 origins in 489.1 ms (scan 242.6 ms, tree 166.9 ms, steal+bsa 79.7 ms), 0 bad lines, 16 threads, mo2core 0.2.0 (MO2 2.5.2 directory-refresh port)
+[PASS] probe_startup_cpp.ps1 :: [2026-12-30 08:35:36.232 D] timing: DirectoryRefresher::refresh() 371 ms
+[PASS] run_vfstest.ps1 :: OPEN_OK, MO2_EXIT=0
+[PASS] run_dirprobe.ps1 :: DIRPROBE_PASS
+MANUAL 1: fresh unzip to a clean folder, two startup rounds, alive=True / bad_lines=0
+MANUAL 2: N real SKSE launches to main menu (user-operated; V3 instance read-only)
+MANUAL 3: verify README recommended version + GitHub Release body + zip SHA256
+[CLEANUP] archived probe-generated cache -> E:\Modding\projects\mo2-rust-rebuild\diff\cache_backup\mod_meta_cache_probe-generated_163551.dat
+[PASS] bin clean after probes :: ready for packaging
+GATE_AUTO_PASS (manual items still required)
